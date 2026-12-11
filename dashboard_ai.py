@@ -215,3 +215,45 @@ def overall_score(dec: List[Dict]) -> Tuple[int, str]:
     penalty = sum({0: 0, 1: 12, 2: 26}[d["level"]] for d in dec)
     s = max(0, 100 - penalty)
     return s, ("#16a34a" if s >= 75 else "#f59e0b" if s >= 45 else "#dc2626")
+
+
+# cities for the "living sky" hero: key, ar, en, lat, lon, scenery
+CITIES = [
+    ("auh", "أبوظبي", "Abu Dhabi", 24.45, 54.38, "city"),
+    ("dxb", "دبي", "Dubai", 25.20, 55.27, "city"),
+    ("shj", "الشارقة", "Sharjah", 25.35, 55.42, "city"),
+    ("rak", "رأس الخيمة", "Ras Al Khaimah", 25.79, 55.94, "coastmtn"),
+    ("fuj", "الفجيرة", "Fujairah", 25.12, 56.33, "coastmtn"),
+    ("ain", "العين", "Al Ain", 24.21, 55.74, "oasis"),
+    ("liwa", "ليوا", "Liwa", 23.13, 53.77, "desert"),
+    ("jais", "جبل جيس", "Jebel Jais", 25.95, 56.16, "mountain"),
+]
+
+
+def city_payload(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None, hours: int = 24) -> Dict:
+    """Hourly series at the forecast point nearest to each showcase city."""
+    label = label or (lambda s: s)
+    w = _window(df, now, hours)
+    if w.empty:
+        return {"times": [], "cities": []}
+    times = sorted(w["TS"].unique())
+    pts = w.groupby("Station")[["Latitude", "Longitude"]].first()
+    out = []
+    for key, ar, en, la, lo, scene in CITIES:
+        d2 = (pts["Latitude"] - la) ** 2 + ((pts["Longitude"] - lo) * math.cos(math.radians(la))) ** 2
+        st = d2.idxmin()
+        if d2[st] > 0.6 ** 2:
+            continue
+        part = w[w["Station"] == st].set_index("TS").reindex(times)
+
+        def a(col, nd=0):
+            return [None if pd.isna(v) else round(float(v), nd) for v in part[col]] if col in part else [0] * len(times)
+
+        out.append({"key": key, "name": ar if lang == "ar" else en, "station": label(st), "lat": la, "lon": lo, "scene": scene,
+                    "t": a("Temperature", 1), "f": a("Apparent Temp"), "w": a("Wind"), "g": a("Gust"), "d": a("Wind Dir"),
+                    "h": a("Humidity"), "storm": a("Storm Probability"), "rain": a("Drizzle Prob"),
+                    "fog": a("Fog Probability"), "dust": a("Shamal Index"), "kous": a("AlKous Prob")})
+    return {"times": [pd.Timestamp(t).strftime("%H:00") for t in times],
+            "iso": [pd.Timestamp(t).strftime("%Y-%m-%dT%H:00:00") for t in times],
+            "days": [int((pd.Timestamp(t).normalize() - now.normalize()).days) for t in times],
+            "cities": out}

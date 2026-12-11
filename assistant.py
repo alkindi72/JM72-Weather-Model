@@ -67,6 +67,9 @@ CITIES: Dict[str, Tuple[float, float, str, str]] = {
     "الظفره": (23.70, 53.70, "الظفرة", "Al Dhafra"), "dhafra": (23.70, 53.70, "الظفرة", "Al Dhafra"),
     "الرحبه": (25.80, 56.10, "الرحبة", "Al Rahba"), "المدام": (24.95, 55.78, "المدام", "Al Madam"),
     "الخوانيج": (25.22, 55.50, "الخوانيج", "Al Khawaneej"), "مليحه": (25.13, 55.89, "مليحة", "Mleiha"),
+    "mleiha": (25.13, 55.89, "مليحة", "Mleiha"), "الفايه": (25.03, 55.85, "الفاية", "Al Faya"),
+    "البطائح": (25.11, 55.72, "البطائح", "Al Bataeh"), "مزيرعه": (23.14, 53.79, "مزيرعة", "Mezairaa"),
+    "الختم": (24.38, 54.98, "الختم", "Al Khatim"), "الوثبه": (24.26, 54.61, "الوثبة", "Al Wathba"),
 }
 
 
@@ -120,26 +123,48 @@ def find_time(question: str, now: pd.Timestamp) -> Dict:
     day = now.normalize()
     label_day = ("اليوم", "today")
     tonight = False
-    if words & {"بعد"} and (words & {"غد", "غدا", "بكره", "باكر", "باجر"}):
+    weekday = next((wd for w, wd in WEEKDAYS.items() if w in words), None)
+    if weekday is not None:
+        delta = (weekday - now.weekday()) % 7
+        day = day + pd.Timedelta(days=delta)
+        label_day = ("اليوم" if delta == 0 else "غداً" if delta == 1 else f"يوم {WEEKDAYS_AR[weekday]}",
+                     "today" if delta == 0 else "tomorrow" if delta == 1 else day.strftime("%A"))
+    elif re.search(r"بعد (غد|غدا|بكره|بكرا|باكر|باجر)\b", q) or "day after tomorrow" in q:
         day, label_day = day + pd.Timedelta(days=2), ("بعد غد", "the day after tomorrow")
     elif words & {"غدا", "غد", "بكره", "باكر", "باجر", "بكرا", "tomorrow"}:
         day, label_day = day + pd.Timedelta(days=1), ("غداً", "tomorrow")
     elif words & {"الليله", "tonight"}:
         tonight = True
         label_day = ("الليلة", "tonight")
-    else:
-        for w, wd in WEEKDAYS.items():
-            if w in words or ("يوم " + w) in q:
-                delta = (wd - now.weekday()) % 7
-                day = day + pd.Timedelta(days=delta)
-                label_day = (("اليوم" if delta == 0 else f"يوم {WEEKDAYS_AR[wd]}"),
-                             ("today" if delta == 0 else day.strftime("%A")))
-                break
     part = None
     for keys, h0, h1, ar, en in PARTS:
         if any(k in words for k in keys):
             part = (h0, h1, ar, en)
             break
+    hours_found = [int(h) for h in re.findall(r"(?:الساعه|ساعه|للساعه|الى|الي|لل|حتى|لين|لغايه|من|at|from|to|until)\s*(\d{1,2})", q)]
+    hours_found += [int(h) for h in re.findall(r"\b(\d{1,2})\s*(?:pm|am|مساء|م|صباحا|ص|ليلا|الليل)\b", q)]
+    hours_found = [h for h in hours_found if 0 <= h <= 24]
+    evening = bool(words & {"مساء", "المساء", "ليلا", "الليل", "منتصف", "pm", "evening", "night", "الليله", "midnight",
+                            "العصر", "عصرا", "عصر", "الظهر", "ظهرا", "المغرب", "مغرب", "afternoon"})
+    morning = bool(words & {"صباحا", "الصبح", "الصباح", "am", "morning", "فجرا", "الفجر"})
+    if hours_found:
+        def to24(h):
+            if h == 12 and ("منتصف" in words or "midnight" in words):
+                return 24
+            if evening and not morning and h < 12:
+                return h + 12
+            return h
+        hs = [to24(h) for h in hours_found[:2]]
+        h0 = hs[0]
+        h1 = hs[1] if len(hs) > 1 else min(h0 + 3, 30)
+        if h1 <= h0:
+            h1 += 12 if h1 + 12 > h0 else 24
+        start, end = day + pd.Timedelta(hours=h0), day + pd.Timedelta(hours=h1)
+        lbl_ar = f"من {h0 % 24:02d}:00 إلى {'منتصف الليل' if h1 % 24 == 0 else f'{h1 % 24:02d}:00'}"
+        part_lbl = (lbl_ar, f"{h0 % 24:02d}:00–{h1 % 24:02d}:00")
+        start = max(start, now.floor("h"))
+        return {"start": start, "end": end, "label_ar": f"{label_day[0]} {part_lbl[0]}".strip(),
+                "label_en": f"{label_day[1]} {part_lbl[1]}".strip(), "explicit_part": True}
     if tonight:
         start, end = day + pd.Timedelta(hours=19), day + pd.Timedelta(hours=30)
         part_lbl = ("", "")
@@ -160,7 +185,8 @@ def find_time(question: str, now: pd.Timestamp) -> Dict:
 ACTIVITIES = {
     "sea": ("بحر", "قارب", "طراد", "سباحه", "سباحة", "اسبح", "صيد", "غوص", "ابحار", "شاطي", "شاطئ", "يخت", "كاياك",
             "sea", "boat", "swim", "fishing", "dive", "beach", "kayak", "sail"),
-    "desert": ("بر", "بريه", "تخييم", "كشته", "مخيم", "رحله بريه", "طعس", "كثبان", "camp", "camping", "desert", "dunes"),
+    "desert": ("بر", "بريه", "تخييم", "اخيم", "نخيم", "يخيم", "خيمه", "كشته", "نكشت", "مخيم", "رحله بريه", "طعس", "كثبان",
+               "camp", "camping", "desert", "dunes"),
     "drive": ("قياده", "طريق", "سفر", "سياره", "مشوار", "drive", "driving", "road", "trip"),
     "sport": ("جري", "رياضه", "مشي", "امشي", "نمشي", "تمشيه", "اركض", "دراجه", "تمرين", "ماراثون", "هايكنج", "تسلق", "run", "walk", "cycling", "exercise", "hike", "hiking"),
     "event": ("حفل", "عرس", "فعاليه", "شوي", "باربكيو", "نزهه", "حديقه", "picnic", "bbq", "event", "wedding", "park"),
@@ -415,22 +441,54 @@ def build_context(rule: Dict, summaries: Dict[str, str]) -> str:
     return "\n\n".join(parts)
 
 
+FALLBACK_MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-4-5")
+
+
+def explain_error(status: int, body: str) -> str:
+    """Short Arabic reason for an API failure (never includes the key)."""
+    b = body.lower()
+    if status == 401:
+        return "المفتاح غير صحيح أو منسوخ ناقصاً (تأكد أنه يبدأ بـ sk-ant- ولا توجد مسافات قبله أو بعده)."
+    if "credit balance" in b or status == 402 or "billing" in b:
+        return "الرصيد غير كافٍ: اشحن رصيداً من Settings ← Billing في Claude Console."
+    if status == 403:
+        return "المفتاح لا يملك صلاحية على مساحة العمل (Workspace). جرّب إنشاء مفتاح مساحة عمل (Workspace key) أو أضف ANTHROPIC_WORKSPACE_ID."
+    if status == 404 or "not_found" in b:
+        return "اسم النموذج غير متاح لحسابك."
+    if status == 429:
+        return "تجاوزت حد الطلبات مؤقتاً، أعد المحاولة بعد دقيقة."
+    if status in (500, 529):
+        return "خدمة Claude مزدحمة الآن، أعد المحاولة لاحقاً."
+    if status == 0:
+        return "تعذر الوصول إلى خادم Claude من الموقع (اتصال الشبكة)."
+    return f"خطأ {status}."
+
+
 def ask_claude(question: str, context: str, api_key: str, model: str = "claude-haiku-5-5",
-               timeout: int = 40) -> Tuple[bool, str]:
-    try:
-        r = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-            json={
-                "model": model, "max_tokens": 700, "system": SYSTEM_AR,
-                "messages": [{"role": "user", "content": f"<data>\n{context}\n</data>\n\nالسؤال: {question}"}],
-            },
-            timeout=timeout,
-        )
-        if r.status_code != 200:
-            return False, f"HTTP {r.status_code}: {r.text[:200]}"
-        blocks = r.json().get("content") or []
-        text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
-        return (True, text) if text else (False, "empty response")
-    except Exception as exc:
-        return False, str(exc)
+               timeout: int = 40, workspace_id: str = "") -> Tuple[bool, str]:
+    headers = {"x-api-key": api_key.strip(), "anthropic-version": "2023-06-01", "content-type": "application/json"}
+    if workspace_id.strip():
+        headers["anthropic-workspace-id"] = workspace_id.strip()
+    tried = []
+    for m in [model] + [x for x in FALLBACK_MODELS if x != model]:
+        tried.append(m)
+        try:
+            r = requests.post(
+                "https://api.anthropic.com/v1/messages", headers=headers,
+                json={
+                    "model": m, "max_tokens": 700, "system": SYSTEM_AR,
+                    "messages": [{"role": "user", "content": f"<data>\n{context}\n</data>\n\nالسؤال: {question}"}],
+                },
+                timeout=timeout,
+            )
+        except Exception:
+            return False, explain_error(0, "")
+        if r.status_code == 200:
+            blocks = r.json().get("content") or []
+            text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+            return (True, text) if text else (False, "إجابة فارغة من Claude.")
+        body = r.text[:400]
+        if r.status_code == 404 or ("not_found" in body and "model" in body.lower()):
+            continue  # try the next model name
+        return False, explain_error(r.status_code, body) + f" (HTTP {r.status_code})"
+    return False, explain_error(404, "") + " جُرّبت: " + "، ".join(tried)

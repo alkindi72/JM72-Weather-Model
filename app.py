@@ -148,6 +148,7 @@ st.markdown(
   .lv-badge { display: inline-block; color: #fff !important; border-radius: 999px; padding: 3px 12px; font-weight: 800; font-size: 14px !important; white-space: nowrap; }
   .dust-matrix td { min-width: 92px; }
   /* ---------- AI lab ---------- */
+  div[data-testid="InputInstructions"] { display: none !important; }
   .ask-hero { background: linear-gradient(135deg, #0b1f33, #1e3a5f); border-radius: 20px; padding: 16px 18px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; position: relative; }
   .ask-hero * { color: #e2e8f0 !important; }
   .ask-hero b { font-size: 19px !important; }
@@ -3477,7 +3478,8 @@ def fetch_lab_now(model: str) -> Tuple[bool, Any]:
 
 @st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def ask_llm_cached(question: str, context: str, model: str) -> Tuple[bool, str]:
-    return assistant.ask_claude(question, context, os.getenv("ANTHROPIC_API_KEY", ""), model)
+    return assistant.ask_claude(question, context, os.getenv("ANTHROPIC_API_KEY", ""), model,
+                                workspace_id=os.getenv("ANTHROPIC_WORKSPACE_ID", ""))
 
 
 with tab7:
@@ -3568,7 +3570,8 @@ with tab7:
                         answer, mode = txt, "Claude"
                         st.session_state["ask_llm_count"] = count + 1
                     else:
-                        mode = tr("محرك القواعد (تعذر الاتصال بـ Claude)", "Rules engine (Claude unavailable)")
+                        ask_llm_cached.clear()  # do not cache failures
+                        mode = tr(f"محرك القواعد — تعذر الاتصال بـ Claude: {txt}", f"Rules engine — Claude failed: {txt}")
                 history.append((question, answer, mode))
         for q_, a_, m_ in reversed(history[-8:]):
             with st.chat_message("user"):

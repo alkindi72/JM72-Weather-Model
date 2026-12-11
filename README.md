@@ -46,6 +46,7 @@ streamlit run app.py
 | `ALEXA_TOKEN` / `ALEXA_DEVICE` / `ALEXA_DEVICE_2` | إعلان صوتي عبر VoiceMonkey |
 | `ANTHROPIC_API_KEY` | يفعّل الإجابات الحوارية في «اسأل 71wm» (بدونه يعمل محرك القواعد مجاناً) |
 | `ANTHROPIC_MODEL` | نموذج Claude المستخدم (الافتراضي `claude-haiku-5-5`) |
+| `ANTHROPIC_WORKSPACE_ID` | اختياري: معرّف مساحة العمل إذا كان المفتاح يعمل على أكثر من مساحة |
 
 > ملاحظة: قناة ntfy العامة يستطيع أي شخص يعرف اسمها قراءتها أو النشر فيها. يُنصح باسم غير متوقَّع عبر `NTFY_TOPIC` أو حماية القناة بـ `NTFY_TOKEN`.
 

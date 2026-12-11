@@ -26,6 +26,7 @@ import stations_ai
 import climate_ai
 import model_lab
 import assistant
+import learner
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -174,6 +175,15 @@ st.markdown(
   .wt-card { background: #fff; border: 2px solid; border-radius: 16px; padding: 10px; text-align: center; display: flex; flex-direction: column; }
   .wt-card b { font-size: 30px !important; font-weight: 800; }
   .wt-card small, .wt-card span { font-size: 13px !important; color: #475569 !important; }
+  .eng-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin: 8px 0; }
+  .eng-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 14px; box-shadow: 0 8px 20px rgba(16,42,67,.06); }
+  .eng-var { font-weight: 800; font-size: 18px !important; color: #102a43 !important; margin-bottom: 8px; }
+  .eng-nums { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .eng-nums span { display: flex; flex-direction: column; align-items: center; }
+  .eng-nums small, .eng-nums em { font-size: 12.5px !important; color: #64748b !important; font-style: normal; }
+  .eng-nums b { font-size: 26px !important; font-weight: 800; }
+  .eng-nums .arrow { font-size: 22px !important; color: #94a3b8 !important; }
+  .eng-gain { margin-top: 10px; border-radius: 12px; padding: 6px; text-align: center; font-size: 15px !important; }
   /* ---------- ocean & climate observatory ---------- */
   .enso-hero { position: relative; overflow: hidden; border-radius: 26px; padding: 22px 24px 70px; margin: 6px 0 16px;
     background: radial-gradient(800px 300px at 15% 0%, rgba(56,189,248,.25), transparent 60%), linear-gradient(160deg, #020617 0%, #0b2545 45%, #13315c 100%);
@@ -875,6 +885,151 @@ def compute_probs(hourly, api_times, name, coords, dt):
         "cape": cape, "moisture": moisture, "lapse": lapse,
     }
 
+# ---------------------------------------------------------------------------
+# 71wm learning engine: data feeds (see learner.py for the method)
+# ---------------------------------------------------------------------------
+LEARN_CODES = list(learner.AIRPORTS)
+
+
+@st.cache_data(ttl=3 * 3600, show_spinner=False)
+def fetch_airport_obs(days: int = 46) -> Tuple[bool, Any]:
+    """Routine METAR history for the 8 airports (Iowa Environmental Mesonet)."""
+    end = utc_now() + timedelta(hours=1)
+    start = end - timedelta(days=days)
+    params = [("station", c) for c in LEARN_CODES] + [
+        ("data", "tmpf"), ("data", "dwpf"), ("data", "sknt"),
+        ("sts", start.strftime("%Y-%m-%dT%H:00Z")), ("ets", end.strftime("%Y-%m-%dT%H:00Z")),
+        ("tz", "Etc/UTC"), ("format", "onlycomma"), ("latlon", "no"), ("missing", "M"),
+        ("report_type", "3"), ("report_type", "4"),
+    ]
+    try:
+        r = requests.get("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py", params=params, timeout=60)
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        df_ = model_lab.parse_iem(r.text)
+        return (True, df_) if not df_.empty else (False, "empty")
+    except Exception as exc:
+        return False, str(exc)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def fetch_previous_runs(model: str, days: int = 46) -> Tuple[bool, Any]:
+    """Forecasts issued 1, 2 and 3 days before each hour, at the 8 airports."""
+    lats = ",".join(str(learner.AIRPORTS[c][0]) for c in LEARN_CODES)
+    lons = ",".join(str(learner.AIRPORTS[c][1]) for c in LEARN_CODES)
+    hourly = ",".join(f"{v}_previous_day{d}" for d in learner.LEADS for v in ("temperature_2m", "dew_point_2m", "wind_speed_10m"))
+    for model_id in ([model, "ecmwf_ifs025"] if model == "ecmwf_ifs" else [model]):
+        try:
+            r = requests.get("https://previous-runs-api.open-meteo.com/v1/forecast", params={
+                "latitude": lats, "longitude": lons, "hourly": hourly, "models": model_id,
+                "past_days": days, "forecast_days": 1, "timezone": "GMT",
+            }, timeout=90)
+            if r.status_code != 200:
+                continue
+            blocks = r.json()
+            blocks = blocks if isinstance(blocks, list) else [blocks]
+            out = {}
+            for lead in learner.LEADS:
+                d = model_lab.parse_open_meteo(blocks, LEARN_CODES, f"_previous_day{lead}")
+                if not d.empty and d["temp"].notna().any():
+                    out[lead] = d
+            if out:
+                return True, out
+        except Exception:
+            continue
+    return False, "unavailable"
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def trained_learner() -> Dict:
+    """Train the post-processing on the latest observations (refreshed every 6 h)."""
+    ok_o, obs_hist = fetch_airport_obs()
+    if not ok_o:
+        return {}
+    prev = {}
+    for m in learner.MODELS:
+        ok_p, data = fetch_previous_runs(m)
+        if ok_p:
+            for lead, d in data.items():
+                prev[(m, lead)] = d
+    if len({m for m, _ in prev}) < 2:
+        return {}
+    try:
+        return learner.learn(obs_hist, prev)
+    except Exception:
+        return {}
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_aifs_surface(cycle: str) -> Dict[str, Dict[str, Tuple[float, float, float]]]:
+    """ECMWF's AI model at every station: temperature, dew point, wind."""
+    names = list(STATIONS)
+    try:
+        r = om_get(om_url("forecast"), {
+            "latitude": ",".join(str(STATIONS[n]["lat"]) for n in names),
+            "longitude": ",".join(str(STATIONS[n]["lon"]) for n in names),
+            "hourly": "temperature_2m,dew_point_2m,wind_speed_10m",
+            "models": "ecmwf_aifs025_single", "forecast_days": 5, "timezone": "Asia/Dubai",
+        }, timeout=40)
+        if r.status_code != 200:
+            return {}
+        blocks = r.json()
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        out = {}
+        for n, b in zip(names, blocks):
+            h = (b or {}).get("hourly") or {}
+            out[n] = {t: (tt, td, w) for t, tt, td, w in zip(h.get("time") or [], h.get("temperature_2m") or [],
+                                                           h.get("dew_point_2m") or [], h.get("wind_speed_10m") or [])
+                      if tt is not None}
+        return out
+    except Exception:
+        return {}
+
+
+@st.cache_data(ttl=3 * 3600, show_spinner=False)
+def fetch_ensemble_rain(cycle: str) -> Dict[str, pd.DataFrame]:
+    """Rain probability from the 51-member ECMWF ensemble at 20 anchor points."""
+    sites = dustlib.SITES
+    for model_id in ("ecmwf_ifs025", "ecmwf_ifs025_ensemble"):
+        try:
+            r = requests.get("https://ensemble-api.open-meteo.com/v1/ensemble", params={
+                "latitude": ",".join(str(v[0]) for v in sites.values()),
+                "longitude": ",".join(str(v[1]) for v in sites.values()),
+                "hourly": "precipitation", "models": model_id, "forecast_days": 5, "timezone": "Asia/Dubai",
+            }, timeout=60)
+            if r.status_code != 200:
+                continue
+            blocks = r.json()
+            blocks = blocks if isinstance(blocks, list) else [blocks]
+            out = {}
+            for name, b in zip(sites, blocks):
+                pr = learner.ensemble_rain_prob((b or {}).get("hourly") or {})
+                if not pr.empty and pr["members"].iloc[0] >= 10:
+                    out[name] = pr
+            if out:
+                return out
+        except Exception:
+            continue
+    return {}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def fetch_metar_latest() -> Dict[str, Tuple[float, pd.Timestamp]]:
+    """Latest temperature and time per airport, for nudging the first hours."""
+    try:
+        r = requests.get("https://aviationweather.gov/api/data/metar",
+                         params={"ids": ",".join(LEARN_CODES), "format": "json"}, timeout=20)
+        r.raise_for_status()
+        out = {}
+        for item in r.json():
+            t, ts = item.get("temp"), item.get("obsTime")
+            if item.get("icaoId") in learner.AIRPORTS and isinstance(t, (int, float)) and ts:
+                out[item["icaoId"]] = (float(t), pd.Timestamp(int(ts), unit="s"))
+        return out
+    except Exception:
+        return {}
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
     """Fetch the three models once and turn them into the station/time table.
@@ -885,6 +1040,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
     timeline = [base + timedelta(hours=i) for i in range(24 * 5)]
     timeline_str = [f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')} - {dt.strftime('%H:%M')}" for dt in timeline]
     ok, live = fetch_live(STATIONS, cycle)
+    LEARNED = trained_learner()
+    AIFS = fetch_aifs_surface(cycle) if LEARNED else {}
     rows: List[Dict[str, Any]] = []
     if ok and isinstance(live, dict):
         for name, coords in STATIONS.items():
@@ -892,10 +1049,50 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
             station_models = live.get(name) or {}
             if not station_models:
                 continue
+            corr_cache: Dict[Tuple[str, int, int], Any] = {}
+
+            def corr_for(var: str, t_local: datetime):
+                lead = 1 if t_local <= base else min(3, 1 + int((t_local - base).total_seconds() // 86400))
+                hu = (t_local.hour - 4) % 24
+                key = (var, lead, hu)
+                if key not in corr_cache:
+                    corr_cache[key] = learner.correction(LEARNED, var, lead, coords["lat"], coords["lon"], hu) if LEARNED else None
+                return corr_cache[key]
+
+            def corrected(hourly: Dict, model_name: str) -> Dict:
+                """Remove this model's learned bias before the weather rules run."""
+                if not LEARNED:
+                    return hourly
+                times_ = hourly.get("time") or []
+                n = len(times_)
+
+                def arr(k, default=None):
+                    vals = hourly.get(k) or [default] * n
+                    return np.array([np.nan if v is None else float(v) for v in vals], dtype=float)
+
+                T, APP, RH = arr("temperature_2m"), arr("apparent_temperature"), arr("relative_humidity_2m")
+                W, G = arr("windspeed_10m"), arr("windgusts_10m")
+                TD = arr("dew_point_2m")
+                TD = np.where(np.isnan(TD), learner.dew_from(T, RH), TD)
+                bT, bD, bW = np.zeros(n), np.zeros(n), np.zeros(n)
+                for i, t in enumerate(times_):
+                    tl = datetime.fromisoformat(t).replace(tzinfo=None)
+                    for var, b in (("temp", bT), ("dew", bD), ("wind", bW)):
+                        c = corr_for(var, tl)
+                        b[i] = c["bias"].get(model_name, 0.0) if c else 0.0
+                T2, TD2 = T - bT, TD - bD
+                TD2 = np.minimum(TD2, T2)
+                W2 = np.maximum(W - bW, 0.0)
+                G2 = np.where(W > 0.5, G * W2 / np.maximum(W, 0.5), G)
+                h = dict(hourly)
+                for k, v in (("temperature_2m", T2), ("apparent_temperature", APP - bT), ("dew_point_2m", TD2),
+                             ("relative_humidity_2m", learner.rh_from(T2, TD2)), ("windspeed_10m", W2), ("windgusts_10m", G2)):
+                    h[k] = [None if np.isnan(x) else float(x) for x in v]
+                return h
             # Collect probabilities from each available model
             time_probs: Dict[str, List] = {}
             for model_name, station_data in station_models.items():
-                hourly = (station_data.get("hourly") or {})
+                hourly = corrected(station_data.get("hourly") or {}, model_name)
                 times = hourly.get("time") or []
                 if not times:
                     continue
@@ -928,6 +1125,36 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     storm_val *= 0.55
                     drizzle_val *= 0.6
                 avg = lambda k: sum(p[k] for p in probs) / len(probs)
+                t_mean, w_mean = avg("temp"), avg("wind")
+                temp_out, app_out, rh_out, wind_out, gust_out = t_mean, avg("app"), avg("rh"), w_mean, avg("gust")
+                method = ""
+                if LEARNED:
+                    vt = {p["model"]: p["temp"] for p in probs}
+                    vd = {p["model"]: float(learner.dew_from(p["temp"], p["rh"])) for p in probs}
+                    vw = {p["model"]: p["wind"] for p in probs}
+                    a_val = (AIFS.get(name) or {}).get(dt.strftime("%Y-%m-%dT%H:%M"))
+                    ct, cd, cw = corr_for("temp", dt), corr_for("dew", dt), corr_for("wind", dt)
+                    if a_val:
+                        aifs_id = "ecmwf_aifs025_single"
+                        if ct and a_val[0] is not None:
+                            vt[aifs_id] = a_val[0] - ct["bias"].get(aifs_id, 0.0)
+                        if cd and a_val[1] is not None:
+                            vd[aifs_id] = a_val[1] - cd["bias"].get(aifs_id, 0.0)
+                        if cw and a_val[2] is not None:
+                            vw[aifs_id] = max(0.0, a_val[2] - cw["bias"].get(aifs_id, 0.0))
+                    # inputs are already bias-corrected, so blend with the learned weights only
+                    tb = learner.blend_values(vt, {**ct, "bias": {}} if ct else None)
+                    db = learner.blend_values(vd, {**cd, "bias": {}} if cd else None)
+                    wb = learner.blend_values(vw, {**cw, "bias": {}} if cw else None)
+                    if tb is not None:
+                        temp_out = tb
+                        app_out = avg("app") + (tb - t_mean)
+                    if tb is not None and db is not None:
+                        rh_out = float(learner.rh_from(temp_out, min(db, temp_out)))
+                    if wb is not None:
+                        wind_out = max(0.0, wb)
+                        gust_out = avg("gust") * (wind_out / w_mean) if w_mean > 0.5 else avg("gust")
+                    method = (ct or {}).get("method", "")
                 agree_storm = sum(1 for p in probs if p["storm"] >= 70)
                 agree_fog = sum(1 for p in probs if p["fog"] >= 75)
                 agree_shamal = sum(1 for p in probs if p["shamal"] >= 60)
@@ -939,9 +1166,9 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "Latitude": coords["lat"], "Longitude": coords["lon"],
                     "Storm Probability": round(storm_val), "Fog Probability": round(avg("fog")),
                     "AlKous Prob": round(avg("alkous")), "Drizzle Prob": round(drizzle_val),
-                    "Shamal Index": round(avg("shamal")), "Temperature": round(avg("temp"), 1),
-                    "Apparent Temp": round(avg("app"), 1), "Humidity": round(avg("rh")),
-                    "Wind": round(avg("wind"), 1), "Gust": round(avg("gust"), 1),
+                    "Shamal Index": round(avg("shamal")), "Temperature": round(temp_out, 1),
+                    "Apparent Temp": round(app_out, 1), "Humidity": round(rh_out),
+                    "Wind": round(wind_out, 1), "Gust": round(gust_out, 1), "Learned": method,
                     # circular mean: averaging 350° and 10° must give 0°, not 180°
                     "Wind Dir": round((math.degrees(math.atan2(
                         sum(math.sin(math.radians(p["wind_dir"])) for p in probs),
@@ -969,6 +1196,57 @@ if not df.empty:
     }
     df["Region"] = df["Station"].map(_region_of)
     df["Hour"] = df["Time"].str[-5:-3].astype(int)
+
+    # ---- 71wm post-processing that changes every few minutes (kept out of the cache) ----
+    _ts_of = dict(zip(timeline_str, timeline))
+    df["TS"] = pd.to_datetime(df["Time"].map(_ts_of))
+    # 1) rain probability from the 51-member ensemble
+    ENS = fetch_ensemble_rain(cycle)
+    df["Ens Rain"] = np.nan
+    if ENS:
+        anchors = {k: (v[0], v[1]) for k, v in dustlib.SITES.items() if k in ENS}
+        st_anchor = {n: min(anchors, key=lambda a: learner.km((c["lat"], c["lon"]), anchors[a])) for n, c in STATIONS.items()}
+        ens_long = pd.concat([d.assign(anchor=a) for a, d in ENS.items()], ignore_index=True).rename(columns={"time": "TS"})
+        df["anchor"] = df["Station"].map(st_anchor)
+        df = df.merge(ens_long[["anchor", "TS", "prob"]], on=["anchor", "TS"], how="left")
+        df["Ens Rain"] = df["prob"].round()
+        df = df.drop(columns=["anchor", "prob"])
+        has = df["Ens Rain"].notna()
+        rule_rain = df.loc[has, "Drizzle Prob"]
+        df.loc[has, "Drizzle Prob"] = (0.5 * rule_rain + 0.5 * df.loc[has, "Ens Rain"]).round()
+        # thunderstorms need rain: scale down storms that no ensemble member supports
+        df.loc[has, "Storm Probability"] = (df.loc[has, "Storm Probability"]
+                                            * (0.5 + 0.5 * (df.loc[has, "Ens Rain"] / 40).clip(upper=1))).round()
+    # 2) nudge the next 6 hours toward the latest airport observations
+    df["Nudge"] = 0.0
+    _latest = fetch_metar_latest()
+    _now_local = pd.Timestamp(base)
+    residuals = {}
+    for code, (t_obs, t_utc) in _latest.items():
+        if (pd.Timestamp(utc_now()) - t_utc) > pd.Timedelta(hours=2):
+            continue
+        pos = learner.AIRPORTS[code]
+        near = min(STATIONS, key=lambda n: learner.km(pos, (STATIONS[n]["lat"], STATIONS[n]["lon"])))
+        if learner.km(pos, (STATIONS[near]["lat"], STATIONS[near]["lon"])) > 15:
+            continue
+        row = df[(df["Station"] == near) & (df["TS"] == _now_local)]
+        if not row.empty:
+            r_ = t_obs - float(row["Temperature"].iloc[0])
+            if abs(r_) <= 6:  # larger gaps usually mean a bad report, not a real change
+                residuals[code] = float(np.clip(r_, -4, 4))
+    if residuals:
+        first = df["TS"] <= _now_local + pd.Timedelta(hours=6)
+        for name_, c in STATIONS.items():
+            code = min(residuals, key=lambda k: learner.km(learner.AIRPORTS[k], (c["lat"], c["lon"])))
+            dist = learner.km(learner.AIRPORTS[code], (c["lat"], c["lon"]))
+            sel = first & (df["Station"] == name_)
+            if not sel.any():
+                continue
+            ahead = (df.loc[sel, "TS"] - _now_local).dt.total_seconds() / 3600
+            delta = np.array([learner.nudge(0.0, residuals[code], h, dist) for h in ahead])
+            df.loc[sel, "Temperature"] = (df.loc[sel, "Temperature"] + delta).round(1)
+            df.loc[sel, "Apparent Temp"] = (df.loc[sel, "Apparent Temp"] + delta).round(1)
+            df.loc[sel, "Nudge"] = delta.round(2)
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def ai_sector_bias() -> dict:
@@ -1114,7 +1392,8 @@ st.markdown(
   <div class="sub">{tr(f"قراءة موحّدة للأمطار الرعدية، الضباب، الكوس، الشمال، والإجهاد الحراري على {len(STATIONS)} محطة.", f"Thunderstorm rain, fog, Al-Kous, shamal and heat stress across {len(STATIONS)} stations.")}</div>
   <span class="pill">{tr("مباشر", "Live")} <span class="pulse"></span> {uae_now.strftime('%H:%M')}</span>
   <span class="pill" style="background:{risk_color};color:#fff;">{tr("التحذيرات", "Warnings")} {risk}% · {status}</span>
-  <span class="pill">{tr("النماذج", "Models")} ECMWF · GFS · ICON</span>
+  <span class="pill">{tr("النماذج", "Models")} ECMWF · AIFS · GFS · ICON</span>
+  {f'<span class="pill" style="background:#d4af37;color:#102a43;">🧠 {tr("مُصحَّح بالتعلم الآلي", "ML-corrected")}</span>' if (not df.empty and "Learned" in df and (df["Learned"] != "").any()) else ""}
   <span class="pill">{tr("دورة", "Cycle")} {cycle}</span>
 </div>
 """,
@@ -3494,8 +3773,9 @@ with tab7:
         f"<div class='sec-sub'>{tr('نقيس كل يوم دقة نماذج الذكاء الاصطناعي والنماذج الفيزيائية على مطارات الدولة، ونبني منها توقعاً يتعلم ذاتياً، ونجيب عن أسئلتك من بيانات الموقع.', 'Every day we score AI and physics models against UAE airports, build a self-learning forecast from them, and answer your questions from the site data.')}</div>",
         unsafe_allow_html=True,
     )
-    ask_tab, race_tab, learn_tab = st.tabs([
+    ask_tab, race_tab, learn_tab, engine_tab = st.tabs([
         tr("💬 اسأل 71wm", "💬 Ask 71wm"), tr("🏆 سباق النماذج", "🏆 Model race"), tr("🧠 التوقع ذاتي التعلم", "🧠 Self-learning forecast"),
+        tr("⚙️ محرك التعلم", "⚙️ Learning engine"),
     ])
 
     # ===================== lab data (shared by race and learning) =====================
@@ -3725,6 +4005,120 @@ with tab7:
                 "3. **Comparison** at 00, 06, 12 and 18 UTC, since AIFS is 6-hourly, to keep it fair.\n"
                 "4. **Learning**: for each airport, each model's bias over the last 14 days is removed, then it is weighted by the inverse of its squared error, nudged slightly towards equal weights so one lucky week does not dominate.\n"
                 "5. **Fair test**: each day's 71wm forecast uses weights learned only from earlier days, so it never sees the day it is scored on.",
+            ))
+
+    # ===================== Learning engine =====================
+    with engine_tab:
+        LEARNED_NOW = trained_learner()
+        if not LEARNED_NOW:
+            st.info(tr("محرك التعلم لم يتدرّب بعد (أرشيف الرصد أو التوقعات السابقة غير متاح الآن). يعمل التنبؤ حالياً بالمتوسط التقليدي للنماذج.",
+                       "The learning engine has not trained yet (observation archive or past forecasts unavailable). The forecast currently uses the plain model mean."))
+        else:
+            rep_rows = learner.summary(LEARNED_NOW, lang)["rows"]
+            ens_now = globals().get("ENS") or {}
+            res_now = globals().get("residuals") or {}
+            chips = (f"<span class='src-chip live'>🧠 {tr('تصحيح انحياز لكل نموذج ومدة وساعة', 'Bias per model, lead and hour')}</span>"
+                     f"<span class='src-chip live'>🤖 {tr('AIFS ضمن المزج', 'AIFS in the blend')}</span>"
+                     f"<span class='src-chip {'live' if ens_now else 'model'}'>🎲 {tr('مجموعة 51 عضواً', '51-member ensemble')}: {len(ens_now)} {tr('نقطة', 'points')}</span>"
+                     f"<span class='src-chip {'live' if res_now else 'model'}'>📡 {tr('تصحيح بالرصد الحي', 'Live nudging')}: {len(res_now)} {tr('مطارات', 'airports')}</span>")
+            st.markdown(f"<div class='src-row' dir='{side}'>{chips}</div>", unsafe_allow_html=True)
+            if rep_rows:
+                cards = ""
+                for r in rep_rows:
+                    good = r["gain"] > 0
+                    unit = tr(" كم/س", " km/h") if r["var"] == "wind" else "°"
+                    cards += (
+                        f"<div class='eng-card'><div class='eng-var'>{r['label']}</div>"
+                        f"<div class='eng-nums'><span><small>{tr('أفضل نموذج منفرد', 'Best single model')}</small>"
+                        f"<b><bdi>{r['best_raw']:.2f}</bdi>{unit}</b><em>{model_lab.MODELS.get(r['best_raw_model'], (r['best_raw_model'],))[0] if r['best_raw_model'] in model_lab.MODELS else r['best_raw_model']}</em></span>"
+                        f"<span class='arrow'>←</span>"
+                        f"<span><small>{tr('توقع 71wm المتعلّم', '71wm learned')}</small><b style='color:{'#15803d' if good else '#b45309'}'><bdi>{r['learned']:.2f}</bdi>{unit}</b>"
+                        f"<em>{r['method']}</em></span></div>"
+                        f"<div class='eng-gain' style='background:{'#dcfce7' if good else '#fef3c7'}'>"
+                        f"{tr('تحسّن الدقة', 'Accuracy gain')} <b><bdi>{r['gain']:+.0f}%</bdi></b></div></div>"
+                    )
+                st.markdown(f"<div class='eng-grid' dir='{side}'>{cards}</div>", unsafe_allow_html=True)
+                st.caption(tr(
+                    f"متوسط الخطأ في توقع اليوم الأول على {rep_rows[0]['n']} قراءة من آخر 14 يوماً، وكل يوم يُتنبأ به بما تعلمه المحرك من الأيام السابقة فقط. أُضيف «ECMWF IFS 9 كم» إلى المقارنة لأنه النموذج المستخدم في التنبؤ الأساسي.",
+                    f"Mean day-1 error over {rep_rows[0]['n']} readings from the last 14 days; each day is forecast only from what the engine learned on earlier days.",
+                ))
+                # method comparison
+                mfig = go.Figure()
+                mnames = {"mean": tr("متوسط مصحَّح", "Corrected mean"), "invmse": tr("أوزان الدقة", "Accuracy weights"), "ridge": tr("انحدار ريدج", "Ridge")}
+                for r in rep_rows:
+                    xs = [model_lab.MODELS[m][0] if m in model_lab.MODELS else ("ECMWF IFS 9km" if m == "ecmwf_ifs" else m) for m in r["raw"]] + [mnames[k] for k in r["methods"]]
+                    ys = list(r["raw"].values()) + list(r["methods"].values())
+                    mfig.add_trace(go.Bar(x=xs, y=ys, name=r["label"], text=[f"{v:.2f}" for v in ys], textposition="outside"))
+                mfig.update_layout(barmode="group", height=380, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)",
+                                   plot_bgcolor="#ffffff", yaxis=dict(title=tr("متوسط الخطأ", "Mean error"), gridcolor="#eef2f7"),
+                                   legend=dict(orientation="h", y=-0.2), font=dict(size=13))
+                st.plotly_chart(mfig, use_container_width=True, config={"displayModeBar": False})
+            # diurnal bias profiles
+            st.markdown(f"<div class='sec-mini'>{tr('انحياز النماذج على مدار اليوم', 'Model bias through the day')}</div>", unsafe_allow_html=True)
+            b1, b2 = st.columns(2)
+            var_names = {"temp": tr("الحرارة", "Temperature"), "dew": tr("نقطة الندى", "Dew point"), "wind": tr("الرياح", "Wind")}
+            vsel = b1.selectbox(tr("المتغير", "Variable"), list(var_names), format_func=var_names.get, key="eng_var")
+            ap_names = {c: v[0] if lang == "ar" else v[1] for c, v in model_lab.AIRPORTS.items()}
+            apsel = b2.selectbox(tr("المكان", "Place"), ["_all"] + LEARN_CODES,
+                                 format_func=lambda c: tr("الدولة كلها", "Whole country") if c == "_all" else ap_names[c], key="eng_ap")
+            node = (LEARNED_NOW.get(vsel) or {}).get(1)
+            if node:
+                fit = node["fits"].get(apsel) or node["fits"]["_all"]
+                hours = list(range(24))
+                bf = go.Figure()
+                for m, prof in fit["bias"].items():
+                    label = model_lab.MODELS[m][0] if m in model_lab.MODELS else "ECMWF IFS 9km"
+                    colr = model_lab.MODELS[m][2] if m in model_lab.MODELS else "#dc2626"
+                    bf.add_trace(go.Scatter(x=[(h + 4) % 24 for h in hours], y=[learner.interp_bucket(prof, h) for h in hours],
+                                            mode="lines+markers", name=label, line=dict(color=colr, width=2.5)))
+                bf.add_hline(y=0, line_color="#334155")
+                bf.update_layout(height=340, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                                 xaxis=dict(title=tr("الساعة بتوقيت الإمارات", "UAE hour"), dtick=3, categoryorder="array"),
+                                 yaxis=dict(title=tr("الانحياز (النموذج ناقص الرصد)", "Bias (model minus obs)"), gridcolor="#eef2f7"),
+                                 legend=dict(orientation="h", y=-0.25), font=dict(size=13))
+                bf.update_xaxes(range=[-0.5, 23.5])
+                st.plotly_chart(bf, use_container_width=True, config={"displayModeBar": False})
+                st.caption(tr("فوق الصفر: النموذج أعلى من الواقع في تلك الساعة، ويطرح المحرك هذا الفرق تلقائياً قبل حساب التنبؤ.",
+                              "Above zero: the model reads higher than reality at that hour; the engine removes this before forecasting."))
+                # weights by lead time
+                wl = go.Figure()
+                for lead in learner.LEADS:
+                    nd = (LEARNED_NOW.get(vsel) or {}).get(lead)
+                    if not nd:
+                        continue
+                    f_ = nd["fits"].get(apsel) or nd["fits"]["_all"]
+                    for m, w in f_["weights"].items():
+                        label = model_lab.MODELS[m][0] if m in model_lab.MODELS else "ECMWF IFS 9km"
+                        colr = model_lab.MODELS[m][2] if m in model_lab.MODELS else "#dc2626"
+                        wl.add_trace(go.Bar(x=[tr(f"اليوم {lead}", f"Day {lead}")], y=[w], name=label, marker_color=colr,
+                                            showlegend=(lead == 1), text=f"{w * 100:.0f}%", textposition="inside"))
+                wl.update_layout(barmode="stack", height=300, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)",
+                                 plot_bgcolor="#ffffff", yaxis=dict(title=tr("الوزن", "Weight"), tickformat=".0%", gridcolor="#eef2f7"),
+                                 legend=dict(orientation="h", y=-0.25), font=dict(size=13))
+                st.markdown(f"<div class='bl-label'>{tr('ثقة المحرك بكل نموذج حسب مدة التوقع', 'Trust in each model by lead time')}</div>", unsafe_allow_html=True)
+                st.plotly_chart(wl, use_container_width=True, config={"displayModeBar": False})
+            if res_now:
+                rr = " · ".join(f"{ap_names[k]} <b><bdi>{v:+.1f}°</bdi></b>" for k, v in res_now.items())
+                st.markdown(f"<div class='bl-box' dir='{side}'><p>📡 {tr('فرق الرصد الحالي عن التنبؤ، ويُصحَّح تدريجياً خلال 6 ساعات', 'Current observation minus forecast, faded out over 6 hours')}: {rr}</p></div>",
+                            unsafe_allow_html=True)
+        with st.expander(tr("كيف يعمل محرك التعلم؟", "How does the learning engine work?")):
+            st.markdown(tr(
+                "1. **ما يتعلمه**: لكل نموذج (ECMWF IFS 9 كم، AIFS، GFS، ICON) ولكل متغير (الحرارة، نقطة الندى، الرياح) ولكل مدة توقع (اليوم 1 و2 و3) ولكل وقت من اليوم: كم يخطئ النموذج عادةً، من آخر 46 يوماً من الرصد الفعلي في 8 مطارات.\n"
+                "2. **الأيام الأحدث أهم**: يقل وزن اليوم إلى النصف كل 10 أيام، فيتكيف المحرك مع تغيّر الموسم.\n"
+                "3. **ثلاث طرق للمزج**: المتوسط بعد التصحيح، وأوزان حسب الدقة، وانحدار ريدج. يختار المحرك الأفضل تلقائياً لكل متغير، باختبار عادل على آخر 14 يوماً لم يتعلم منها.\n"
+                "4. **من المطارات إلى كل المحطات**: كل محطة تأخذ تصحيح أقرب مطار، ويقل أثره مع المسافة لصالح التصحيح الوطني.\n"
+                "5. **التصحيح يدخل قبل حساب الظواهر**: تُصحَّح الحرارة والرطوبة والرياح في كل نموذج قبل حساب احتمالات الضباب والكوس والغبار، فتتحسن هذه الاحتمالات أيضاً.\n"
+                "6. **الرصد الحي**: آخر تقرير METAR يصحح الساعات الست الأولى تدريجياً، بحد أقصى 4°.\n"
+                "7. **احتمال المطر من 51 توقعاً**: يُمزج احتمال المطر بنسبة الأعضاء الممطرة في مجموعة ECMWF، وتُخفَّض احتمالات العواصف التي لا يدعمها أي عضو ممطر.\n"
+                "8. **يتجدد كل 6 ساعات** مع وصول رصد جديد، وإن تعذّرت البيانات يعود التنبؤ تلقائياً إلى المتوسط التقليدي.",
+                "1. **What it learns**: for every model (ECMWF IFS 9 km, AIFS, GFS, ICON), variable (temperature, dew point, wind), lead day (1, 2, 3) and time of day — the usual error, from the last 46 days of observations at 8 airports.\n"
+                "2. **Recent days matter more**: a day's weight halves every 10 days, so the engine adapts to the season.\n"
+                "3. **Three blending methods**: corrected mean, accuracy weights and ridge regression. The best one per variable is chosen automatically by a fair test on the last 14 days it did not train on.\n"
+                "4. **From airports to every station**: each station takes the nearest airport's correction, fading with distance toward the national one.\n"
+                "5. **Corrections go in before the weather rules**: temperature, humidity and wind are corrected in each model before fog, Al-Kous and dust probabilities are computed, so those improve too.\n"
+                "6. **Live observations**: the latest METAR adjusts the first six hours, capped at 4°.\n"
+                "7. **Rain from 51 forecasts**: rain probability is blended with the share of rainy members in the ECMWF ensemble, and storms no member supports are scaled down.\n"
+                "8. **Retrains every 6 hours**; if data is missing the forecast falls back to the plain mean automatically.",
             ))
 
 

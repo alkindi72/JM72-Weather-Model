@@ -17,6 +17,9 @@ import hashlib
 
 import requests
 import streamlit as st
+
+import bulletin
+import dust as dustlib
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -25,6 +28,7 @@ st.set_page_config(page_title="71wm AI Weather Model", page_icon="🌩️", layo
 st.markdown(
     """
 <style>
+  @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap');
   html, body, [data-testid="stAppViewContainer"], .stApp {
     background:
       radial-gradient(900px 420px at 8% -10%, rgba(43,179,199,.22), transparent 55%),
@@ -95,6 +99,48 @@ st.markdown(
   }
   [data-baseweb="select"] span, [data-baseweb="popover"] { color: #102033 !important; }
   input, textarea { color: #102033 !important; background: #ffffff !important; }
+
+  /* ---------- shared design system ---------- */
+  html, body, .stApp, .stMarkdown, button, input, textarea, [data-baseweb] {
+    font-family: 'Tajawal', 'Segoe UI', system-ui, sans-serif !important;
+  }
+  div[data-testid="stTabs"] [data-baseweb="tab-list"] {
+    background: #ffffff; border: 1px solid rgba(16,42,67,.12); border-radius: 16px; padding: 6px;
+    box-shadow: 0 6px 18px rgba(16,42,67,.06);
+  }
+  div[data-testid="stTabs"] button[role="tab"] { border-radius: 12px; padding: 6px 14px; }
+  div[data-testid="stTabs"] button[aria-selected="true"] { background: #102a43; }
+  div[data-testid="stTabs"] button[aria-selected="true"] p { color: #ffffff !important; }
+  div[data-testid="stTabs"] [data-baseweb="tab-highlight"], div[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
+  .sec-title { display: flex; align-items: center; gap: 10px; font-size: 28px !important; font-weight: 800; color: #102a43 !important; margin: 10px 0 2px; }
+  .sec-title span { font-size: 28px !important; }
+  .sec-sub { color: #475569 !important; font-size: 16px !important; margin-bottom: 14px; }
+  .sec-mini { font-size: 20px !important; font-weight: 800; color: #102a43 !important; margin: 22px 0 8px; padding-inline-start: 10px; border-inline-start: 4px solid #d4af37; }
+  .bl-day { background: #ffffff; border: 1px solid rgba(16,42,67,.14); border-radius: 18px; padding: 18px 20px; margin: 8px 0 14px; box-shadow: 0 10px 26px rgba(16,42,67,.07); }
+  .bl-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 2px solid #d4af37; padding-bottom: 10px; margin-bottom: 12px; }
+  .bl-head b { font-size: 22px !important; color: #102a43 !important; }
+  .bl-when { background: #102a43; color: #fff !important; border-radius: 999px; padding: 4px 12px; font-size: 14px !important; }
+  .bl-box { background: #f6f9fb; border: 1px solid #e2e8f0; border-radius: 14px; padding: 10px 14px; }
+  .bl-box p { margin: 4px 0 0; line-height: 1.85; }
+  .bl-general { background: linear-gradient(135deg, #eef6fb, #fbf7ec); margin-bottom: 10px; }
+  .bl-label { font-weight: 800; color: #0c4a6e !important; font-size: 16px !important; }
+  .bl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .table-wrap { overflow-x: auto; }
+  .bl-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
+  .bl-table th { background: #102a43; color: #fff !important; padding: 9px 10px; font-size: 15px !important; white-space: nowrap; }
+  .bl-table td { padding: 9px 10px; border-top: 1px solid #edf2f7; font-size: 16px !important; text-align: center; }
+  .bl-table tr:nth-child(even) td { background: #fafcfd; }
+  .bl-table td.bl-reg { font-weight: 800; color: #102a43 !important; text-align: start; white-space: nowrap; }
+  .t-hi { color: #b91c1c !important; font-weight: 800; }
+  .t-lo { color: #1d4ed8 !important; font-weight: 800; }
+  .bl-warn { margin-top: 12px; background: #fff7ed; border: 1px solid #fdba74; border-radius: 14px; padding: 10px 14px; }
+  .bl-warn ul { margin: 6px 0 0; padding-inline-start: 1.2rem; }
+  .bl-warn li { margin: 4px 0; line-height: 1.7; }
+  .dust-head { background: #ffffff; border: 2px solid; border-radius: 18px; padding: 16px 18px; margin: 6px 0 14px; box-shadow: 0 10px 26px rgba(16,42,67,.07); }
+  .dust-head p { margin: 8px 0 0; line-height: 1.85; font-size: 18px !important; }
+  .dust-head .dust-adv { color: #475569 !important; font-size: 16px !important; }
+  .lv-badge { display: inline-block; color: #fff !important; border-radius: 999px; padding: 3px 12px; font-weight: 800; font-size: 14px !important; white-space: nowrap; }
+  .dust-matrix td { min-width: 92px; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -738,6 +784,13 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
 with st.spinner("يجمع 71wm القراءات حسب آخر دورة نموذج..."):
     ok, live, df = build_frame(cycle, base)
 df = df.copy()
+if not df.empty:
+    _region_of = {
+        name: bulletin.region_of(name, c["lat"], c["lon"], c["type"], ELEVATION.get(name, 0))
+        for name, c in STATIONS.items()
+    }
+    df["Region"] = df["Station"].map(_region_of)
+    df["Hour"] = df["Time"].str[-5:-3].astype(int)
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def ai_sector_bias() -> dict:
@@ -883,8 +936,8 @@ st.markdown(
   <div class="sub">{tr(f"قراءة موحّدة للأمطار الرعدية، الضباب، الكوس، الشمال، والإجهاد الحراري على {len(STATIONS)} محطة.", f"Thunderstorm rain, fog, Al-Kous, shamal and heat stress across {len(STATIONS)} stations.")}</div>
   <span class="pill">{tr("مباشر", "Live")} <span class="pulse"></span> {uae_now.strftime('%H:%M')}</span>
   <span class="pill" style="background:{risk_color};color:#fff;">{tr("التحذيرات", "Warnings")} {risk}% · {status}</span>
-  <span class="pill">{tr("دورة النموذج", "Model cycle")} GFS {cycle}</span>
-  <span class="pill">{tr("نشرة الخمسة أيام", "Five-day bulletin")} {bulletin_day} · 05:00</span>
+  <span class="pill">{tr("النماذج", "Models")} ECMWF · GFS · ICON</span>
+  <span class="pill">{tr("دورة", "Cycle")} {cycle}</span>
 </div>
 """,
     unsafe_allow_html=True,
@@ -1166,14 +1219,15 @@ try:
 except Exception:
     pass
 
-tab1, tab2, tab4, tab5, tab6, tab7, tab8 = st.tabs([
-    tr("لوحة التحكم", "Control"),
-    tr("التنبؤ", "Forecast"),
-    tr("المحطات", "Stations"),
-    tr("النشرة الجوية", "Bulletin"),
-    tr("النينيو", "ENSO"),
-    tr("النماذج والغبار", "Models & dust"),
-    tr("بوابة الثقافة", "Culture Portal"),
+tab1, tab2, tab4, tab5, tab_dust, tab6, tab7, tab8 = st.tabs([
+    tr("🎛️ لوحة التحكم", "🎛️ Control"),
+    tr("🗺️ التنبؤ", "🗺️ Forecast"),
+    tr("📡 المحطات", "📡 Stations"),
+    tr("📰 النشرة الجوية", "📰 Bulletin"),
+    tr("🌪️ الغبار", "🌪️ Dust"),
+    tr("🌊 النينيو", "🌊 ENSO"),
+    tr("🧮 النماذج", "🧮 Models"),
+    tr("📚 بوابة الثقافة", "📚 Culture Portal"),
 ])
 
 
@@ -1253,24 +1307,33 @@ with tab1:
         fog_max = safe_max(long_window["Fog Probability"])
         strong = max(storm_max, shamal_max, rain_max, fog_max) >= 70
         persistent = long_window[["Storm Probability","Shamal Index","Drizzle Prob","Fog Probability"]].max(axis=1).mean() >= 35
-        if strong and persistent:
-            # Simple period estimate
-            period = tr("اليومين القادمين", "the next two days")
-            center = tr("شرق الدولة والجبال الشرقية", "eastern UAE and the Hajar mountains")
-            system = tr("منخفض جوي", "a low pressure system")
-            effect = tr("حالة عدم استقرار", "unstable conditions")
-            vis = "1500" if east_storm >= 70 else "3000"
-            sky = tr("صحو إلى غائم جزئياً بوجه عام", "generally clear to partly cloudy")
-            start_d = long_window["DateOnly"].min() if not long_window.empty else ""
-            end_d = long_window["DateOnly"].max() if not long_window.empty else ""
-            period_txt = tr(f"من {start_d} إلى {end_d}", f"from {start_d} to {end_d}")
+        if strong and persistent and "Region" in long_window:
+            # Describe only what the model table shows: which hazards, where, and when
+            hazards = [
+                ("Storm Probability", tr("أمطار رعدية", "thundery rain")),
+                ("Drizzle Prob", tr("أمطار", "rain")),
+                ("Fog Probability", tr("ضباب", "fog")),
+                ("Shamal Index", tr("رياح نشطة مثيرة للغبار", "fresh winds raising dust")),
+            ]
+            parts = []
+            for col, label in hazards:
+                hits = long_window[long_window[col] >= 55]
+                if hits.empty:
+                    continue
+                regions = sorted(set(hits["Region"]), key=bulletin.ORDER.index)
+                first = hits["Time"].iloc[0] if lang == "en" else hits["Time"].iloc[0].replace(
+                    hits["Time"].iloc[0].split()[0], DAYS_AR.get(hits["Time"].iloc[0].split()[0], ""), 1)
+                parts.append(tr(
+                    f"{label} على {bulletin.places(regions, 'ar')} (حتى {safe_max(hits[col]):.0f}٪، تبدأ نحو {first})",
+                    f"{label} over {bulletin.places(regions, 'en')} (up to {safe_max(hits[col]):.0f}%, from about {first})",
+                ))
             body = tr(
-                f"تقرير حالة جوية: تتأثر الدولة بـ{system} متمركز على {center} مما يتسبب في {effect}. الحالة متوقعة {period_txt}. وعليه يكون الطقس خلال الفترة {sky}، مع احتمال عواصف رعدية (حتى {east_storm:.0f}%). قد تترافق مع رياح جنوبية شرقية ورطوبة مرتفعة، وقد تنخفض الرؤية إلى {vis} م.",
-                f"The country is affected by {system} centered over {center} causing {effect}. Weather during {period} will be {sky}, with a chance of thunderstorms (up to {east_storm:.0f}%). May be accompanied by SE winds and higher humidity, with visibility possibly dropping to {vis} m.",
-            )
+                "تشير النماذج إلى حالة جوية لافتة خلال الساعات الثماني والأربعين القادمة: " + "؛ ".join(parts) + ".",
+                "Models point to a notable weather situation over the next 48 hours: " + "; ".join(parts) + ".",
+            ) if parts else ""
             note = tr(
-                "ملاحظة: سيتم إصدار تحذيرات رسمية بهذا الخصوص عند اقتراب الحالة من الحدوث.",
-                "Note: Official warnings will be issued when the situation approaches.",
+                "تقدير آلي من 71wm. التحذيرات الرسمية يصدرها المركز الوطني للأرصاد.",
+                "Automated 71wm estimate. Official warnings are issued by the National Center of Meteorology.",
             )
             st.markdown(
                 f"""<div style='background:#1E3A5F;border:1px solid #93C5FD;border-radius:14px;padding:16px 18px;margin:10px 0 16px;text-align:center;'>
@@ -1764,140 +1827,107 @@ def wind_words(direction: float, speed: float) -> str:
 
 
 with tab5:
-    st.markdown(tr(
-        f"#### نشرة خمسة أيام — أُصدرت 05:00 بتوقيت الإمارات بعد مراجعة دورة {cycle}",
-        f"#### Five-day bulletin — issued 05:00 UAE after review of cycle {cycle}",
-    ))
+    st.markdown(
+        f"<div class='sec-title'><span>📰</span>{tr('النشرة الجوية لخمسة أيام', 'Five-day weather bulletin')}</div>"
+        f"<div class='sec-sub'>{tr(f'صدرت {uae_now:%H:%M} بتوقيت الإمارات · مبنية على نماذج ECMWF وGFS وICON (دورة {cycle}) مع الرصد الفعلي.', f'Issued {uae_now:%H:%M} UAE time · built from ECMWF, GFS and ICON (cycle {cycle}) with live observations.')}</div>",
+        unsafe_allow_html=True,
+    )
     marine_ok, marine = fetch_marine()
     if not marine_ok:
-        st.warning(tr(f"تعذر جلب حالة البحر: {marine}", f"Sea state unavailable: {marine}"))
-    cards = []
-    for date in dates[:5]:
-        day = df[df["DateOnly"] == date] if not df.empty else pd.DataFrame()
-        if day.empty:
+        st.warning(tr("تعذر جلب حالة البحر الآن؛ تُعرض النشرة دون فقرة البحر.", "Sea state unavailable; the bulletin is shown without the sea section."))
+
+    def sea_range(day_date, keys):
+        if not marine_ok:
+            return None
+        vals = []
+        for key in keys:
+            hourly = (marine.get(key) or {}).get("hourly") or {}
+            for t, h in zip(hourly.get("time") or [], hourly.get("wave_height") or []):
+                if h is not None and t.startswith(day_date.strftime("%Y-%m-%d")):
+                    vals.append(float(h))
+        return (min(vals), max(vals)) if vals else None
+
+    date_of = {}
+    for dt in timeline:
+        date_of.setdefault(f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')}", dt)
+
+    texts = []
+    prev_tmax = None
+    first_hour = timeline[0].hour
+    for i, date in enumerate(dates[:5]):
+        day_rows = df[df["DateOnly"] == date] if not df.empty else pd.DataFrame()
+        if day_rows.empty:
             continue
-        noon = day[day["Time"].str.contains("13:00|16:00")]
-        sample = noon if not noon.empty else day
-        # Median wind direction for stability
-        direction = day["Wind Dir"].median() if "Wind Dir" in day and not day["Wind Dir"].empty else 320
-        speed = safe_max(day["Wind"]) if "Wind" in day else 15
-        wname, wforce = wind_words(direction, speed)
+        nxt = dates[i + 1] if i + 1 < len(dates) else None
+        night_rows = pd.concat([
+            day_rows[day_rows["Hour"] >= 19],
+            df[(df["DateOnly"] == nxt) & (df["Hour"] <= 8)] if nxt else day_rows.iloc[0:0],
+        ])
+        day_dt = date_of[date]
+        seas = {"gulf": sea_range(day_dt, ("gulf_coast", "gulf_offshore")),
+                "oman": sea_range(day_dt, ("oman_coast", "oman_offshore"))}
+        day = bulletin.build_day(day_rows, night_rows, seas, lang, prev_tmax)
+        # a partial first day (issued after the morning) has no comparable maximum
+        prev_tmax = day["tmax_national"] if (i > 0 or first_hour <= 9) else None
 
-        storm_max = safe_max(day["Storm Probability"]) if "Storm Probability" in day else 0
-        rain_max = safe_max(day["Drizzle Prob"]) if "Drizzle Prob" in day else 0
-        cloud = safe_max(day["AlKous Prob"]) if "AlKous Prob" in day else 0
-        if storm_max >= 50 or rain_max >= 55:
-            sky = tr("غائم جزئياً إلى غائم", "partly cloudy to cloudy")
-        elif cloud >= 40 or rain_max >= 30:
-            sky = tr("صحو إلى غائم جزئياً", "fair to partly cloudy")
+        title = bulletin.date_title(day_dt, lang)
+        when = tr("اليوم", "Today") if i == 0 else (tr("غداً", "Tomorrow") if i == 1 else "")
+        if i == 0 and first_hour > 9:
+            when = tr(f"بقية اليوم من الساعة {first_hour:02d}:00", f"Rest of today from {first_hour:02d}:00")
+        texts.append(bulletin.as_text(title, day, lang))
+
+        sea_html = "".join(
+            f"<div class='bl-box'><div class='bl-label'>🌊 {tr('البحر في', 'Sea —')} {name}</div><p>{line}</p></div>"
+            for name, line in day["sea"]
+        )
+        rows_html = "".join(
+            f"<tr><td class='bl-reg'>{r['region']}</td><td>{r['sky']}</td><td>{r['phenomena'] or '—'}</td>"
+            f"<td class='t-hi'>{r['tmax']}°</td><td class='t-lo'>{r['tmin']}°</td><td><span dir='ltr'>{r['rh']}</span></td></tr>"
+            for r in day["table"]
+        )
+        warn_html = ""
+        if day["warnings"]:
+            warn_html = (
+                f"<div class='bl-warn'><div class='bl-label'>⚠️ {tr('تنبيهات', 'Advisories')}</div><ul>"
+                + "".join(f"<li>{w}</li>" for w in day["warnings"]) + "</ul></div>"
+            )
+        card = f"""
+<div class='bl-day' dir='{side}'>
+  <div class='bl-head'><b>{title}</b>{f"<span class='bl-when'>{when}</span>" if when else ""}</div>
+  <div class='bl-box bl-general'><div class='bl-label'>🌤️ {tr('الحالة العامة', 'General situation')}</div>
+    <p>{' '.join(p for p in (day['general'], day['humidity'], day['trend']) if p)}</p></div>
+  <div class='bl-grid'>
+    <div class='bl-box'><div class='bl-label'>🧭 {tr('الرياح', 'Wind')}</div><p>{day['wind']}</p></div>
+    {sea_html}
+  </div>
+  <table class='bl-table'>
+    <thead><tr><th>{tr('المنطقة', 'Region')}</th><th>{tr('حالة الطقس', 'Sky')}</th><th>{tr('الظواهر', 'Phenomena')}</th>
+    <th>{tr('العظمى', 'Max')}</th><th>{tr('الصغرى', 'Min')}</th><th>{tr('الرطوبة', 'Humidity')}</th></tr></thead>
+    <tbody>{rows_html}</tbody>
+  </table>
+  {warn_html}
+</div>"""
+        if i == 0:
+            st.markdown(card, unsafe_allow_html=True)
         else:
-            sky = tr("صحو", "fair")
+            with st.expander(f"{title}{' · ' + when if when else ''}", expanded=(i == 1)):
+                st.markdown(card, unsafe_allow_html=True)
 
-        sky_parts = [sky]
-        mentioned = set()
-
-        if safe_max(day["Fog Probability"]) >= 50:
-            where = day.loc[day["Fog Probability"].idxmax(), "Sector"]
-            where = SECTOR_EN.get(where, where) if lang == "en" else where
-            if where not in mentioned:
-                sky_parts.append(tr(f"مع ضباب فجراً على {where}", f"with dawn fog over {where}"))
-                mentioned.add(where)
-
-        if safe_max(day["Storm Probability"]) >= 45 or safe_max(day["Drizzle Prob"]) >= 50:
-            rain_day = day.copy()
-            rain_day["rain_score"] = rain_day[["Storm Probability", "Drizzle Prob"]].max(axis=1)
-            # Strong preference for eastern mountains / east when storms are present there
-            east_mask = rain_day["Sector"].isin(["الجبال الشرقية", "الساحل الشرقي", "المنطقة الشرقية", "الشمال"])
-            east_rows = rain_day.loc[east_mask & (rain_day["rain_score"] >= 40)]
-            top_sectors = []
-            if not east_rows.empty:
-                for sec in east_rows.nlargest(3, "rain_score")["Sector"].unique():
-                    sec_disp = SECTOR_EN.get(sec, sec) if lang == "en" else sec
-                    if sec_disp not in top_sectors:
-                        top_sectors.append(sec_disp)
-            else:
-                for _, row in rain_day.nlargest(3, "rain_score").iterrows():
-                    if row["rain_score"] < 40:
-                        continue
-                    sec = row["Sector"]
-                    sec = SECTOR_EN.get(sec, sec) if lang == "en" else sec
-                    if sec not in top_sectors:
-                        top_sectors.append(sec)
-            if not top_sectors:
-                top_sectors = [tr("الجبال الشرقية", "Eastern mountains")]
-            if top_sectors:
-                where_txt = top_sectors[0] if len(top_sectors) == 1 else tr(" و".join(top_sectors[:2]), " and ".join(top_sectors[:2]))
-                stormy = safe_max(day["Storm Probability"]) >= 55
-                sky_parts.append(tr(
-                    f"وفرصة أمطار متفرقة{' تكون رعدية أحياناً' if stormy else ''} على {where_txt}",
-                    f"and a chance of scattered{' thundery' if stormy else ''} rain over {where_txt}",
-                ))
-
-        if safe_max(day["Shamal Index"]) >= 50:
-            where = day.loc[day["Shamal Index"].idxmax(), "Sector"]
-            where = SECTOR_EN.get(where, where) if lang == "en" else where
-            if where not in mentioned:
-                sky_parts.append(tr(f"مع غبار مثار خاصة على {where}", f"with raised dust especially over {where}"))
-
-        # Add regional variation
-        regions = []
-        if safe_max(day["Storm Probability"]) >= 40:
-            regions.append(tr("مع نشاط رعدي محتمل على الشرق", "with possible thundery activity in the east"))
-        if safe_max(day["Drizzle Prob"]) >= 35:
-            regions.append(tr("وفرصة أمطار على الوسطى والشرق", "and a chance of rain over central and eastern areas"))
-        if safe_max(day["Fog Probability"]) >= 45:
-            regions.append(tr("مع ضباب فجراً على بعض المناطق الداخلية", "with dawn fog over some inland areas"))
-        sky_full = " ".join(sky_parts + regions)
-
-        # Wind in the requested style
-        dust_note = tr(
-            " مثيرة للغبار والأتربة على المناطق المكشوفة خاصة أثناء تكون السحب الركامية",
-            " raising dust over open areas especially with cumulonimbus",
-        ) if safe_max(day["Shamal Index"]) >= 50 else ""
-        wind_detail = tr(
-            f"والرياح {wname} من {wforce} السرعة قد تنشط بعد الظهر{dust_note}",
-            f"Wind {wname}, {wforce}, may freshen in the afternoon{dust_note}",
+    if texts:
+        st.download_button(
+            tr("⬇️ تنزيل نص النشرة", "⬇️ Download bulletin text"),
+            ("\n\n" + "─" * 30 + "\n\n").join(texts).encode("utf-8"),
+            f"71wm_bulletin_{uae_now:%Y%m%d_%H%M}.txt", "text/plain",
         )
-
-        def wave_pair(key):
-            if not marine_ok:
-                return 0.3, 0.6
-            hourly = marine[key].get("hourly") or {}
-            times = hourly.get("time") or []
-            heights = hourly.get("wave_height") or []
-            day_no = date.split()[-1]
-            vals = [safe_num(h, 0.3) for t, h in zip(times, heights) if f"-{day_no}T" in t or t[8:10] == day_no]
-            return (min(vals), max(vals)) if vals else (0.3, 0.6)
-
-        gc0, gc1 = wave_pair("gulf_coast")
-        go0, go1 = wave_pair("gulf_offshore")
-        oc0, oc1 = wave_pair("oman_coast")
-        oo0, oo1 = wave_pair("oman_offshore")
-
-        coast_range = wave_range_text(min(gc0, oc0), max(gc1, oc1))
-        off_range = wave_range_text(min(go0, oo0), max(go1, oo1))
-        coast_state = sea_words(max(gc1, oc1))
-        off_state = sea_words(max(go1, oo1))
-        # Cleaner NCM-style bulletin
-        sky_clean = sky_full.strip("، ").strip()
-        wind_clean = wind_detail.replace("والرياح ", "").replace("الرياح ", "").strip("، ")
-        text = tr(
-            f"{sky_clean}. الرياح {wind_clean}. البحر في الخليج العربي وبحر عمان {coast_state} قرب الساحل ({coast_range}) و{off_state} في العمق ({off_range}).",
-            f"{sky_clean}. Wind {wind_clean}. Arabian Gulf and Gulf of Oman {coast_state} near the coast ({coast_range}) and {off_state} offshore ({off_range}).",
-        )
-        shown_day = date if lang == "en" else f"{DAYS_AR.get(date.split()[0], date.split()[0])} {date.split()[-1]}"
-        cards.append(f"<div class='card'><div class='kicker'>{shown_day}</div><p>{text}</p></div>")
-    bulletin_path = f"/tmp/71wm_bulletin_{bulletin_day}_{lang}.json"
-    if os.path.exists(bulletin_path):
-        cards = json.loads(open(bulletin_path, encoding="utf-8").read())
-    elif cards:
-        open(bulletin_path, "w", encoding="utf-8").write(json.dumps(cards, ensure_ascii=False))
-    for card in cards:
-        st.markdown(card, unsafe_allow_html=True)
+    else:
+        st.warning(tr("لا تتوفر بيانات النماذج لإعداد النشرة الآن.", "Model data is not available to prepare the bulletin."))
     st.caption(tr(
-        "النشرة وصفية من بيانات الرياح والموج. ارتفاع الموج بالقدم قرب ميناء أبوظبي وميناء الفجيرة وفي العمق.",
-        "The bulletin is written from wind and wave data. Wave height is in feet near Abu Dhabi and Fujairah ports and offshore.",
+        "نشرة آلية استرشادية تُعدّها منصة 71wm من مخرجات النماذج العددية، وليست صادرة عن المركز الوطني للأرصاد. "
+        "حالة البحر وفق مقياس المنظمة العالمية للأرصاد الجوية، وارتفاع الموج بالقدم. الصغرى هي أدنى حرارة ليلة اليوم وحتى صباح اليوم التالي.",
+        "An automated guidance bulletin prepared by 71wm from numerical model output; it is not issued by the National Center of Meteorology. "
+        "Sea state follows the WMO scale, wave heights in feet. Minimum is the lowest temperature from that night to the next morning.",
     ))
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_uae_drivers() -> pd.DataFrame:
@@ -2080,26 +2110,6 @@ def fetch_model_rain(model: str) -> Tuple[bool, Any]:
         return False, str(exc)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def fetch_dust() -> Tuple[bool, Any]:
-    points = {"الساحل الشرقي": (25.12, 56.33), "جبل جيس": (25.95, 56.17), "أبوظبي": (24.45, 54.38), "العين": (24.26, 55.61)}
-    try:
-        params = {
-            "latitude": ",".join(str(v[0]) for v in points.values()),
-            "longitude": ",".join(str(v[1]) for v in points.values()),
-            "hourly": "pm10,dust",
-            "forecast_days": 3,
-            "timezone": "Asia/Dubai",
-        }
-        response = om_get(om_url("air"), params, timeout=30)
-        if response.status_code != 200:
-            return False, f"HTTP {response.status_code}"
-        data = response.json()
-        return True, dict(zip(points, data if isinstance(data, list) else [data]))
-    except Exception as exc:
-        return False, str(exc)
-
-
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
 def fetch_on_this_day(month: int, day: int) -> Tuple[bool, Any]:
     spots = {
@@ -2209,16 +2219,235 @@ with tab7:
         st.info(tr("إذا زاد الاتفاق عن 80% فالحالة أوضح. إذا نزل عن 60% فالنماذج مختلفة ولا يُرفع تحذير من رقم واحد.", "Above 80% the signal is clearer. Below 60% the models disagree and one number should not raise a warning."))
     else:
         st.warning(tr("تعذر جلب نموذجين على الأقل.", "At least two models could not be fetched."))
-    d_ok, dust = fetch_dust()
-    if d_ok:
-        dust_rows = []
-        for place, payload in dust.items():
-            values = [v for v in (payload.get("hourly") or {}).get("dust") or [] if v is not None]
-            pm = [v for v in (payload.get("hourly") or {}).get("pm10") or [] if v is not None]
-            dust_rows.append({tr("الموقع", "Place"): place, tr("أعلى غبار (µg/m³)", "Peak dust (µg/m³)"): round(max(values or [0]), 1), "PM10 (µg/m³)": round(max(pm or [0]), 1)})
-        st.dataframe(pd.DataFrame(dust_rows), use_container_width=True, hide_index=True)
+    st.caption(tr("تحليل الغبار المفصّل في تبويب «الغبار».", "Detailed dust analysis is in the Dust tab."))
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_dust_grid() -> Tuple[bool, Any]:
+    """CAMS dust / PM / AOD plus wind for 20 UAE sites, five days, hourly."""
+    sites = dustlib.SITES
+    lats = ",".join(str(v[0]) for v in sites.values())
+    lons = ",".join(str(v[1]) for v in sites.values())
+    try:
+        air = om_get(om_url("air"), {
+            "latitude": lats, "longitude": lons,
+            "hourly": "dust,pm10,pm2_5,aerosol_optical_depth",
+            "forecast_days": 5, "timezone": "Asia/Dubai",
+        }, timeout=40)
+        if air.status_code != 200:
+            return False, f"HTTP {air.status_code}"
+        air_blocks = air.json()
+        air_blocks = air_blocks if isinstance(air_blocks, list) else [air_blocks]
+        wind_blocks: List[dict] = []
+        try:
+            wr = om_get(om_url("forecast"), {
+                "latitude": lats, "longitude": lons,
+                "hourly": "wind_speed_10m,wind_gusts_10m,wind_direction_10m",
+                "forecast_days": 5, "timezone": "Asia/Dubai",
+            }, timeout=40)
+            if wr.status_code == 200:
+                wind_blocks = wr.json()
+                wind_blocks = wind_blocks if isinstance(wind_blocks, list) else [wind_blocks]
+        except Exception:
+            wind_blocks = []
+        frames = []
+        for i, (name, (lat, lon, region, name_en)) in enumerate(sites.items()):
+            if i >= len(air_blocks):
+                break
+            ah = air_blocks[i].get("hourly") or {}
+            part = pd.DataFrame({
+                "time": pd.to_datetime(ah.get("time") or []),
+                "dust": ah.get("dust"), "pm10": ah.get("pm10"),
+                "pm25": ah.get("pm2_5"), "aod": ah.get("aerosol_optical_depth"),
+            })
+            wh = (wind_blocks[i].get("hourly") or {}) if i < len(wind_blocks) else {}
+            if wh.get("time"):
+                wind = pd.DataFrame({
+                    "time": pd.to_datetime(wh["time"]), "wind": wh.get("wind_speed_10m"),
+                    "gust": wh.get("wind_gusts_10m"), "wdir": wh.get("wind_direction_10m"),
+                })
+                part = part.merge(wind, on="time", how="left")
+            else:
+                part = part.assign(wind=float("nan"), gust=float("nan"), wdir=float("nan"))
+            part = part.assign(site=name, site_en=name_en, region=region, lat=lat, lon=lon)
+            frames.append(part)
+        if not frames:
+            return False, "no data"
+        out = pd.concat(frames, ignore_index=True)
+        for col in ("dust", "pm10", "pm25", "aod", "wind", "gust", "wdir"):
+            out[col] = pd.to_numeric(out[col], errors="coerce")
+        return True, out
+    except Exception as exc:
+        return False, str(exc)
+
+
+with tab_dust:
+    st.markdown(
+        f"<div class='sec-title'><span>🌪️</span>{tr('الغبار والعواصف الرملية', 'Dust and sandstorms')}</div>"
+        f"<div class='sec-sub'>{tr('تركيز الغبار السطحي من نموذج كوبرنيكوس CAMS لعشرين موقعاً في الدولة، مع رياح النموذج العددي، لخمسة أيام.', 'Surface dust from the Copernicus CAMS model at 20 UAE sites, with model winds, for five days.')}</div>",
+        unsafe_allow_html=True,
+    )
+    g_ok, grid = fetch_dust_grid()
+    if not g_ok or grid.empty:
+        st.warning(tr(f"تعذر جلب بيانات الغبار الآن: {grid}", f"Dust data unavailable now: {grid}"))
     else:
-        st.warning(tr(f"تعذر جلب الغبار: {dust}", f"Dust unavailable: {dust}"))
+        now_ts = pd.Timestamp(uae_now).floor("h")
+        grid = grid[grid["time"] >= now_ts - pd.Timedelta(hours=1)]
+        names_col = "site" if lang == "ar" else "site_en"
+
+        # --- headline -------------------------------------------------------
+        lv48, head = dustlib.headline(grid, now_ts, lang)
+        st.markdown(
+            f"<div class='dust-head' style='border-color:{dustlib.level_color(lv48)}'>"
+            f"<span class='lv-badge' style='background:{dustlib.level_color(lv48)}'>{dustlib.level_name(lv48, lang)}</span>"
+            f"<p>{head}</p><p class='dust-adv'>💡 {dustlib.advice(lv48, lang)}</p></div>",
+            unsafe_allow_html=True,
+        )
+
+        # --- key numbers ----------------------------------------------------
+        current = grid[grid["time"] == grid["time"].min()]
+        cur_peak = current.loc[current["dust"].idxmax()] if current["dust"].notna().any() else None
+        five_peak = grid.loc[grid["dust"].idxmax()] if grid["dust"].notna().any() else None
+        k1, k2, k3, k4 = st.columns(4)
+        if cur_peak is not None:
+            k1.metric(tr("أعلى غبار الآن", "Highest dust now"), f"{cur_peak['dust']:.0f} µg/m³",
+                      f"{cur_peak[names_col]} · {dustlib.level_name(dustlib.level(cur_peak['dust']), lang)}", delta_color="off")
+        if five_peak is not None:
+            k2.metric(tr("ذروة الأيام الخمسة", "Five-day peak"), f"{five_peak['dust']:.0f} µg/m³",
+                      dustlib.when_text(five_peak["time"], now_ts, lang), delta_color="off")
+            k3.metric(tr("أدنى رؤية تقديرية", "Lowest estimated visibility"),
+                      dustlib.visibility_text(dustlib.visibility_km(float(five_peak["dust"])), lang),
+                      five_peak[names_col], delta_color="off")
+        worst = grid.groupby("region")["dust"].max().sort_values(ascending=False)
+        if not worst.empty:
+            k4.metric(tr("أكثر المناطق تأثراً", "Most affected region"), dustlib.region_label(worst.index[0], lang),
+                      f"{worst.iloc[0]:.0f} µg/m³", delta_color="off")
+
+        # --- daily outlook matrix -------------------------------------------
+        st.markdown(f"<div class='sec-mini'>{tr('توقعات الغبار اليومية حسب المنطقة', 'Daily dust outlook by region')}</div>", unsafe_allow_html=True)
+        matrix = dustlib.daily_matrix(grid)
+        matrix = matrix[list(matrix.columns[:5])] if not matrix.empty else matrix
+        if not matrix.empty:
+            head_cells = "".join(
+                f"<th>{(bulletin.WEEKDAYS_AR[d.weekday()] + ' ' + str(d.day)) if lang == 'ar' else d.strftime('%a %d')}</th>"
+                for d in matrix.columns
+            )
+            body = ""
+            for region, row in matrix.iterrows():
+                cells = ""
+                for v in row:
+                    if pd.isna(v):
+                        cells += "<td>—</td>"
+                        continue
+                    lv = dustlib.level(float(v))
+                    cells += (f"<td style='background:{dustlib.level_color(lv)}1f;border-bottom:3px solid {dustlib.level_color(lv)}'>"
+                              f"<b style='color:{dustlib.level_color(lv)}'>{dustlib.level_name(lv, lang)}</b><br><small>{v:.0f}</small></td>")
+                body += f"<tr><td class='bl-reg'>{dustlib.region_label(region, lang)}</td>{cells}</tr>"
+            st.markdown(
+                f"<div class='table-wrap'><table class='bl-table dust-matrix' dir='{side}'><thead><tr><th>{tr('المنطقة', 'Region')}</th>{head_cells}</tr></thead>"
+                f"<tbody>{body}</tbody></table></div>",
+                unsafe_allow_html=True,
+            )
+
+        # --- map at a chosen time --------------------------------------------
+        st.markdown(f"<div class='sec-mini'>{tr('خريطة الغبار', 'Dust map')}</div>", unsafe_allow_html=True)
+        times = sorted(t for t in grid["time"].unique() if pd.Timestamp(t).hour % 3 == 0)
+        if times:
+            labels = {
+                t: (f"{bulletin.WEEKDAYS_AR[pd.Timestamp(t).weekday()]} {pd.Timestamp(t):%H:%M}" if lang == "ar"
+                    else f"{pd.Timestamp(t):%a %H:%M}")
+                for t in times
+            }
+            chosen = st.select_slider(tr("الوقت", "Time"), options=times, format_func=lambda t: labels[t], key="dust_time")
+            snap = grid[grid["time"] == chosen].copy()
+            snap["lv"] = snap["dust"].map(lambda v: dustlib.level(v))
+            fig = go.Figure()
+            for lv in sorted(snap["lv"].unique()):
+                part = snap[snap["lv"] == lv]
+                fig.add_trace(go.Scattermapbox(
+                    lat=part["lat"], lon=part["lon"], mode="markers+text",
+                    marker=dict(size=(part["dust"].fillna(0).clip(0, 1500) ** 0.5) + 14, color=dustlib.level_color(lv), opacity=0.85),
+                    text=part["dust"].map(lambda v: f"{v:.0f}" if pd.notna(v) else ""), textposition="top center",
+                    name=dustlib.level_name(lv, lang),
+                    customdata=part[[names_col, "pm10", "gust"]].values,
+                    hovertemplate="<b>%{customdata[0]}</b><br>" + tr("غبار", "Dust") + " %{text} µg/m³<br>PM10 %{customdata[1]:.0f}<br>"
+                                  + tr("هبات", "Gusts") + " %{customdata[2]:.0f} km/h<extra></extra>",
+                ))
+            fig.update_layout(
+                mapbox_style="carto-positron", mapbox_center=dict(lat=24.4, lon=54.4), mapbox_zoom=5.9,
+                height=480, margin=dict(l=0, r=0, t=0, b=0), legend=dict(orientation="h", y=0.02, x=0.01, bgcolor="rgba(255,255,255,.85)"),
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+        # --- time series by region ---------------------------------------------
+        st.markdown(f"<div class='sec-mini'>{tr('تطور الغبار خلال خمسة أيام', 'Dust over five days')}</div>", unsafe_allow_html=True)
+        series = dustlib.region_hourly(grid)
+        if not series.empty:
+            fig = go.Figure()
+            band_lo = 0
+            for upper, ar_name, en_name, color, _, _ in dustlib.LEVELS[:4]:
+                fig.add_hrect(y0=band_lo, y1=upper, fillcolor=color, opacity=0.06, line_width=0)
+                band_lo = upper
+            palette = {"coast": "#0ea5e9", "inland": "#a16207", "west": "#dc2626", "mountains": "#7c3aed", "east": "#059669", "islands": "#64748b"}
+            for region in series.columns:
+                fig.add_trace(go.Scatter(x=series.index, y=series[region], mode="lines", name=dustlib.region_label(region, lang),
+                                         line=dict(width=2.6, color=palette.get(region))))
+            fig.add_vline(x=now_ts, line_dash="dot", line_color="#334155")
+            fig.update_layout(
+                height=400, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                margin=dict(l=8, r=8, t=10, b=10), legend=dict(orientation="h", y=-0.18),
+                yaxis=dict(title="µg/m³", gridcolor="#e5e7eb", rangemode="tozero"),
+                xaxis=dict(gridcolor="#f1f5f9"), hovermode="x unified",
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+        # --- site table --------------------------------------------------------
+        st.markdown(f"<div class='sec-mini'>{tr('تفاصيل المواقع', 'Site details')}</div>", unsafe_allow_html=True)
+        summary = dustlib.site_summary(grid, lang)
+        if not summary.empty:
+            summary = summary.sort_values("peak", ascending=False)
+            en_of = {k: v[3] for k, v in dustlib.SITES.items()}
+            table = pd.DataFrame({
+                tr("الموقع", "Site"): summary["site"] if lang == "ar" else summary["site"].map(en_of),
+                tr("المنطقة", "Region"): summary["region"].map(lambda r: dustlib.region_label(r, lang)),
+                tr("المستوى", "Level"): summary["level"].map(lambda v: dustlib.level_name(v, lang)),
+                tr("ذروة الغبار µg/m³", "Peak dust µg/m³"): summary["peak"].round(0).astype(int),
+                tr("وقت الذروة", "Peak time"): summary["peak_time"].map(lambda t: dustlib.when_text(t, now_ts, lang)),
+                tr("الرؤية التقديرية", "Est. visibility"): summary["peak"].map(lambda c: dustlib.visibility_text(dustlib.visibility_km(c), lang)),
+                "PM10": summary["pm10"].round(0).astype(int),
+                "PM2.5": summary["pm25"].round(0).astype(int),
+                "AOD": summary["aod"].round(2),
+                tr("أعلى هبة كم/س", "Max gust km/h"): summary["gust"].round(0),
+                tr("الرياح السائدة", "Prevailing wind"): summary["wdir"],
+                tr("طبيعة الغبار", "Dust type"): summary["gust_at_peak"].map(lambda g: dustlib.mechanism(g, lang)),
+            })
+            st.dataframe(table, use_container_width=True, hide_index=True)
+            st.download_button(tr("⬇️ تنزيل بيانات الغبار CSV", "⬇️ Download dust data CSV"),
+                               grid.to_csv(index=False).encode("utf-8-sig"), "71wm_dust.csv", "text/csv")
+
+        # --- level guide ------------------------------------------------------
+        with st.expander(tr("دليل مستويات الغبار والإرشادات", "Dust level guide and advice")):
+            prev = 0
+            guide = ""
+            for upper, ar_name, en_name, color, adv_ar, adv_en in dustlib.LEVELS:
+                rng = f"{prev}–{upper:.0f}" if upper != float("inf") else f"> {prev}"
+                vis = dustlib.visibility_text(dustlib.visibility_km(upper if upper != float("inf") else 1500), lang)
+                guide += (f"<tr><td><span class='lv-badge' style='background:{color}'>{ar_name if lang == 'ar' else en_name}</span></td>"
+                          f"<td>{rng} µg/m³</td><td>{tr('حتى', 'down to')} {vis}</td><td>{adv_ar if lang == 'ar' else adv_en}</td></tr>")
+                prev = int(upper) if upper != float("inf") else prev
+            st.markdown(
+                f"<table class='bl-table' dir='{side}'><thead><tr><th>{tr('المستوى', 'Level')}</th><th>{tr('التركيز', 'Concentration')}</th>"
+                f"<th>{tr('الرؤية', 'Visibility')}</th><th>{tr('الإرشاد', 'Advice')}</th></tr></thead><tbody>{guide}</tbody></table>",
+                unsafe_allow_html=True,
+            )
+        st.caption(tr(
+            "المصدر: نموذج كوبرنيكوس CAMS عبر Open-Meteo (تركيز الغبار السطحي وPM10 وPM2.5 والعمق البصري للهباء AOD)، والرياح من النموذج العددي. "
+            "الرؤية تقدير تقريبي من تركيز الغبار وفق علاقة D'Almeida (1986)، وقد تختلف عن الرصد الفعلي. "
+            "يُعد الغبار «مثاراً محلياً» إذا تجاوزت الهبات 35 كم/س وقت الذروة.",
+            "Source: Copernicus CAMS via Open-Meteo (surface dust, PM10, PM2.5, aerosol optical depth); winds from the forecast model. "
+            "Visibility is a rough estimate from dust concentration (D'Almeida 1986) and may differ from observations. "
+            "Dust counts as 'raised locally' when gusts exceed 35 km/h at the peak.",
+        ))
+
 
 with tab8:
     st.markdown(tr("#### بوابة الثقافة", "#### Culture Portal"))

@@ -4387,6 +4387,114 @@ for(let i=0;i<n;i++){{const d=document.createElement('div');d.className='p';
     else:
         st.info(tr("بيانات التنبؤ غير متاحة الآن، لذا يعمل الرادار بعد عودتها.", "Forecast data is unavailable right now; the radar resumes when it returns."))
 
+    # ---------------- lesson display (light card / kids cartoon) ----------------
+    def render_lesson(txt: str, level: str, it: Optional[Dict] = None) -> None:
+        kids = level in ("أطفال", "Kids")
+        if not kids:
+            body = culture.md_to_html(txt)
+            st.markdown(f"""<style>
+.lesson{{direction:{_dir};text-align:{_align};background:linear-gradient(135deg,#ffffff,#f0f9ff);border:1px solid #bae6fd;
+  border-{'right' if _ar else 'left'}:6px solid #0284c7;border-radius:20px;padding:18px 22px;margin:8px 0 16px;
+  box-shadow:0 12px 28px rgba(2,132,199,.10)}}
+.lesson .tg{{display:inline-block;background:#0284c7;color:#fff !important;font-size:13px;font-weight:800;border-radius:99px;padding:3px 12px;margin-bottom:8px}}
+.lesson p,.lesson li{{color:#0f172a !important;font-size:17px !important;line-height:1.95;margin:0 0 10px;animation:lsIn .6s ease both}}
+.lesson p.hd{{font-weight:900;font-size:19px !important;color:#075985 !important}}
+.lesson b{{color:#0369a1 !important}}.lesson ul{{margin:0 0 10px;padding-inline-start:1.3rem}}
+.lesson > *:nth-child(2){{animation-delay:.1s}}.lesson > *:nth-child(3){{animation-delay:.3s}}.lesson > *:nth-child(4){{animation-delay:.5s}}
+.lesson > *:nth-child(5){{animation-delay:.7s}}.lesson > *:nth-child(6){{animation-delay:.9s}}
+@keyframes lsIn{{from{{opacity:0;transform:translateY(10px)}}to{{opacity:1;transform:none}}}}
+</style><div class='lesson'><span class='tg'>🎓 {_esc(level)}</span>{body}</div>""", unsafe_allow_html=True)
+            return
+        lines = culture.clean_lines(txt)[:7] or [txt]
+        cat = (it or {}).get("cat", "cloud")
+        title = _name(it) if it else tr("المعلّم الصغير", "Little tutor")
+        scene = {
+            "litho": "<g id='fx'></g><path d='M0 250 Q200 205 400 245 T800 238 V300 H0Z' fill='#fbbf24'/><path d='M0 270 Q250 240 520 268 T800 262 V300 H0Z' fill='#f59e0b'/>",
+            "hydro": "<g id='fx'></g><path d='M0 255 Q400 235 800 255 V300 H0Z' fill='#38bdf8'/>",
+            "electro": "<g id='fx'></g><polyline id='bolt' points='420,150 395,200 420,200 392,255' fill='none' stroke='#facc15' stroke-width='9' stroke-linejoin='round' opacity='0'/><path d='M0 260 Q400 240 800 260 V300 H0Z' fill='#86efac'/>",
+            "photo": "<g fill='none' stroke-width='14' stroke-linecap='round'>" + "".join(
+                f"<path class='rb' d='M140 280 A260 230 0 0 1 660 280' stroke='{c}' transform='translate(0,{i * 14})' style='animation-delay:{i * .15:.2f}s'/>"
+                for i, c in enumerate(["#ef4444", "#f97316", "#facc15", "#22c55e", "#3b82f6", "#8b5cf6"])) + "</g><path d='M0 262 Q400 245 800 262 V300 H0Z' fill='#86efac'/>",
+            "wind": "<g id='fx'></g><path d='M0 260 Q400 240 800 260 V300 H0Z' fill='#86efac'/>",
+            "cloud": "<g id='fx'></g><path d='M0 260 Q400 240 800 260 V300 H0Z' fill='#86efac'/>",
+        }.get(cat, "")
+        lines_js = json.dumps(lines, ensure_ascii=False)
+        components.html(f"""<!doctype html><html><head><meta charset='utf-8'><style>
+@import url('https://fonts.googleapis.com/css2?family=Baloo+Bhaijaan+2:wght@500;700;800&display=swap');
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:'Baloo Bhaijaan 2','Tajawal',system-ui,sans-serif;direction:{_dir}}}
+.k{{border-radius:28px;overflow:hidden;background:#fff;border:4px solid #fde68a;box-shadow:0 14px 34px rgba(234,179,8,.25)}}
+svg{{display:block;width:100%;height:auto;direction:ltr;background:linear-gradient(180deg,#7dd3fc,#e0f2fe)}}
+.mascot{{animation:bob 2.6s ease-in-out infinite;transform-origin:400px 120px}}@keyframes bob{{50%{{transform:translateY(-10px)}}}}
+.eye{{animation:blink 4s infinite;transform-origin:center;transform-box:fill-box}}@keyframes blink{{0%,92%,100%{{transform:scaleY(1)}}95%{{transform:scaleY(.1)}}}}
+.talk .mouth{{animation:talk .35s infinite alternate}}@keyframes talk{{to{{transform:scaleY(.4)}}}}
+.mouth{{transform-origin:center;transform-box:fill-box}}
+.sunr{{animation:spin 18s linear infinite;transform-origin:90px 70px}}@keyframes spin{{to{{transform:rotate(360deg)}}}}
+.rb{{stroke-dasharray:900;stroke-dashoffset:900;animation:draw 2.2s ease forwards}}@keyframes draw{{to{{stroke-dashoffset:0}}}}
+.bub{{position:relative;margin:-6px 18px 0;background:#fff7ed;border:3px solid #fdba74;border-radius:22px;padding:16px 20px;min-height:96px;
+  font-size:24px;line-height:1.6;color:#7c2d12;font-weight:700;text-align:{_align}}}
+.bub:before{{content:'';position:absolute;top:-16px;left:50%;border:14px solid transparent;border-bottom-color:#fdba74;transform:translateX(-50%)}}
+.bar{{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px 16px;flex-wrap:wrap}}
+.dots{{display:flex;gap:8px;direction:ltr}}.dots i{{width:14px;height:14px;border-radius:50%;background:#fde68a;transition:.3s}}
+.dots i.on{{background:#f97316;transform:scale(1.3)}}
+button{{font-family:inherit;font-size:18px;font-weight:800;border:none;border-radius:999px;padding:8px 18px;cursor:pointer;color:#fff;
+  background:linear-gradient(135deg,#fb923c,#f43f5e);box-shadow:0 6px 0 #be123c;transition:transform .1s}}
+button:active{{transform:translateY(4px);box-shadow:0 2px 0 #be123c}}button.b{{background:linear-gradient(135deg,#38bdf8,#6366f1);box-shadow:0 6px 0 #4338ca}}
+.star{{position:absolute;font-size:26px;animation:pop 1.6s ease-out forwards;pointer-events:none}}
+@keyframes pop{{from{{transform:translateY(0) scale(.3);opacity:1}}to{{transform:translateY(-160px) scale(1.2) rotate(40deg);opacity:0}}}}
+.wrap{{position:relative}}
+</style></head><body><div class='k wrap' id='wrap'>
+<svg viewBox='0 0 800 300'>
+ <g class='sunr'><circle cx='90' cy='70' r='34' fill='#fde047'/>{''.join(f"<line x1='90' y1='70' x2='{90 + 56 * math.cos(a / 8 * 6.283):.0f}' y2='{70 + 56 * math.sin(a / 8 * 6.283):.0f}' stroke='#fde047' stroke-width='6' stroke-linecap='round'/>" for a in range(8))}</g>
+ <circle cx='80' cy='64' r='4' fill='#78350f'/><circle cx='100' cy='64' r='4' fill='#78350f'/><path d='M78 78 Q90 90 102 78' stroke='#78350f' stroke-width='4' fill='none' stroke-linecap='round'/>
+ {scene}
+ <g class='mascot' id='m'>
+  <ellipse cx='400' cy='125' rx='110' ry='58' fill='#fff'/><circle cx='340' cy='100' r='48' fill='#fff'/><circle cx='430' cy='82' r='60' fill='#fff'/><circle cx='480' cy='112' r='42' fill='#fff'/>
+  <ellipse class='eye' cx='385' cy='112' rx='9' ry='12' fill='#1e293b'/><ellipse class='eye' cx='435' cy='112' rx='9' ry='12' fill='#1e293b'/>
+  <circle cx='388' cy='107' r='3' fill='#fff'/><circle cx='438' cy='107' r='3' fill='#fff'/>
+  <ellipse cx='365' cy='135' rx='12' ry='7' fill='#fda4af' opacity='.7'/><ellipse cx='455' cy='135' rx='12' ry='7' fill='#fda4af' opacity='.7'/>
+  <path class='mouth' d='M392 136 Q410 160 428 136 Z' fill='#be123c'/>
+ </g>
+ <text x='785' y='32' text-anchor='end' font-size='22' font-weight='800' fill='#0c4a6e'>{_esc(title)}</text>
+</svg>
+<div class='bub' id='bub'></div>
+<div class='bar'><button class='b' id='pv'>{'▶' if _ar else '◀'}</button><div class='dots' id='dots'></div>
+<button id='rd'>🔊 {tr('اقرأ لي', 'Read to me')}</button><button class='b' id='nx'>{'◀' if _ar else '▶'}</button></div>
+</div>
+<script>
+const L={lines_js},cat='{cat}',lang='{'ar-SA' if _ar else 'en-US'}';let i=0,tt=null;
+const bub=document.getElementById('bub'),m=document.getElementById('m'),dots=document.getElementById('dots');
+L.forEach(()=>dots.appendChild(document.createElement('i')));
+function type(s){{clearInterval(tt);bub.textContent='';let k=0;m.classList.add('talk');
+ tt=setInterval(()=>{{bub.textContent=s.slice(0,++k);if(k>=s.length){{clearInterval(tt);m.classList.remove('talk');}}}},38);}}
+function stars(){{const w=document.getElementById('wrap');for(let j=0;j<14;j++){{const e=document.createElement('div');e.className='star';
+ e.textContent=['⭐','🌟','✨','🎉'][j%4];e.style.left=(5+Math.random()*90)+'%';e.style.top=(40+Math.random()*40)+'%';
+ e.style.animationDelay=(Math.random()*.5)+'s';w.appendChild(e);setTimeout(()=>e.remove(),2300);}}}}
+function show(k){{i=Math.max(0,Math.min(L.length-1,k));[...dots.children].forEach((d,j)=>d.classList.toggle('on',j===i));type(L[i]);
+ if(cat==='electro'){{const b=document.getElementById('bolt');b.setAttribute('opacity',1);setTimeout(()=>b.setAttribute('opacity',0),220);}}
+ if(i===L.length-1)stars();}}
+document.getElementById('nx').onclick=()=>show(i+1);document.getElementById('pv').onclick=()=>show(i-1);
+document.getElementById('rd').onclick=()=>{{try{{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(L[i]);u.lang=lang;u.rate=.9;u.pitch=1.2;
+ m.classList.add('talk');u.onend=()=>{{m.classList.remove('talk');if(i<L.length-1)setTimeout(()=>{{show(i+1);document.getElementById('rd').click();}},500);}};
+ speechSynthesis.speak(u);}}catch(e){{}}}};
+// scene particles
+const fx=document.getElementById('fx');const NS='http://www.w3.org/2000/svg';
+function add(tag,attrs){{const e=document.createElementNS(NS,tag);for(const a in attrs)e.setAttribute(a,attrs[a]);fx.appendChild(e);return e;}}
+if(fx){{const P=[];const n=cat==='hydro'?40:cat==='litho'?60:cat==='wind'?8:6;
+ for(let j=0;j<n;j++){{let e;
+  if(cat==='hydro')e=add('ellipse',{{rx:3,ry:7,fill:'#3b82f6'}});
+  else if(cat==='litho')e=add('circle',{{r:2+Math.random()*3,fill:'#d97706'}});
+  else if(cat==='wind')e=add('path',{{d:'M0 0 q30 -14 60 0 t60 0',stroke:'#fff',fill:'none','stroke-width':5,'stroke-linecap':'round'}});
+  else e=add('ellipse',{{rx:40,ry:16,fill:'#fff',opacity:.8}});
+  P.push({{e,x:Math.random()*800,y:cat==='hydro'?170+Math.random()*80:cat==='litho'?150+Math.random()*110:20+Math.random()*120,s:1+Math.random()*2}});}}
+ (function f(){{for(const p of P){{
+  if(cat==='hydro'){{p.y+=3*p.s;if(p.y>255){{p.y=175;p.x=330+Math.random()*190;}}}}
+  else if(cat==='litho'){{p.x-=3*p.s;p.y+=Math.sin(p.x/40)*.8;if(p.x<-10){{p.x=810;p.y=150+Math.random()*110;}}}}
+  else{{p.x+=(cat==='wind'?4:.4)*p.s;if(p.x>860)p.x=-140;}}
+  p.e.setAttribute('transform',`translate(${{p.x}},${{p.y}})`);}}requestAnimationFrame(f);}})();}}
+show(0);
+</script></body></html>""", height=560)
+
     # ---------------- shared renderer for a phenomenon ----------------
     def render_phenomenon(it: Dict, key: str, reason: str = "") -> None:
         cname, cicon, ccol = _cat(it)
@@ -4471,15 +4579,18 @@ for(let i=0;i<n;i++){{const d=document.createElement('div');d.className='p';
                 with st.spinner(tr("يكتب المعلّم الذكي الشرح…", "The AI tutor is writing…")):
                     ok_, txt_ = ask_tutor_cached(q, ctx)
                 if ok_:
-                    st.markdown(f"<div class='ai-card' dir='{_dir}' style='text-align:{_align};line-height:1.9'>{_esc(txt_).replace(chr(10), '<br>')}</div>",
-                                unsafe_allow_html=True)
+                    render_lesson(txt_, level, it)
                 else:
                     ask_tutor_cached.clear()  # do not cache failures
                     st.warning(tr("تعذر الحصول على شرح من Claude: ", "Could not get an explanation from Claude: ") + txt_)
             else:
                 kid = {"أطفال": 0, "Kids": 0, "طلاب": 1, "Students": 1}.get(level, 2)
-                simple = [F("def"), F("how"), F("uae")]
-                txt_ = ". ".join(x.rstrip(".") for x in simple[:1 + kid] if x) + "."
+                if kid == 0:
+                    render_lesson("\n".join(["👋 " + F("def"), "📍 " + F("uae"), "💡 " + F("fact"), "👀 " + F("tip")]), level, it)
+                    txt_ = ""
+                else:
+                    simple = [F("def"), F("how"), F("uae")]
+                    txt_ = ". ".join(x.rstrip(".") for x in simple[:1 + kid] if x) + "."
                 st.info(txt_ + " " + tr("(لتفعيل الشرح الحواري المتدرّج أضف ANTHROPIC_API_KEY في الخادم.)",
                                         "(Add ANTHROPIC_API_KEY on the server for full tiered explanations.)"))
 
@@ -4795,7 +4906,7 @@ input[type=range]{{width:220px;accent-color:#b45309}}
                 "dust": tr(f"🛰️ الآن في الإمارات: أعلى مؤشر لإثارة الغبار (الشمال) خلال 24 ساعة <b>{live_lab:.0f}</b> من 100.",
                            f"🛰️ Now in the UAE: highest dust-raising (shamal) index in 24 h is <b>{live_lab:.0f}</b>/100."),
             }.get(sim, "")
-        st.markdown(f"<div class='ai-card' dir='{_dir}' style='text-align:{_align};line-height:1.9'>{explain}"
+        st.markdown(f"<div dir='{_dir}' style='text-align:{_align};line-height:1.9;background:#f0f9ff;color:#0f172a;border:1px solid #bae6fd;border-radius:18px;padding:14px 18px;font-size:16.5px'>{explain}"
                     + (f"<div style='margin-top:8px'>{now_line}</div>" if now_line else "") + "</div>",
                     unsafe_allow_html=True)
 
@@ -4964,8 +5075,7 @@ h3{{margin:0 0 10px;color:#0f172a;font-size:20px}}
                 with st.spinner(tr("يفكّر المعلّم…", "The tutor is thinking…")):
                     ok_, txt_ = ask_tutor_cached(question, ctx[:6000])
                 if ok_:
-                    st.markdown(f"<div class='ai-card' dir='{_dir}' style='text-align:{_align};line-height:1.9'>🎓 {_esc(txt_).replace(chr(10), '<br>')}</div>",
-                                unsafe_allow_html=True)
+                    render_lesson(txt_, lv_)
                 else:
                     ask_tutor_cached.clear()  # do not cache failures
                     st.warning(tr("تعذر الحصول على شرح من Claude: ", "Could not get an explanation from Claude: ") + txt_)

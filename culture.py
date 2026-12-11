@@ -641,9 +641,54 @@ def quiz(d: date, lang: str, n: int = 5) -> List[Dict]:
     return out
 
 
-EXPLAIN_SYSTEM = """أنت معلم أرصاد جوية في منصة 71wm بالإمارات. اشرح الظاهرة المطلوبة بدقة علمية وبأسلوب يناسب المستوى المحدد:
-- «أطفال»: جمل قصيرة وتشبيهات من الحياة اليومية في الإمارات، بلا مصطلحات صعبة.
-- «طلاب»: الآلية الفيزيائية خطوة بخطوة بلغة واضحة، مع مصطلح علمي واحد أو اثنان مشروحين.
-- «مختصون»: الفيزياء والشروط الكمية والمراجع العامة (مثل تصنيف المنظمة العالمية للأرصاد الجوية).
+EXPLAIN_SYSTEM = """أنت معلم أرصاد جوية في منصة 71wm بالإمارات. اشرح الظاهرة أو أجب عن السؤال بدقة علمية وبأسلوب يناسب المستوى المحدد.
 اربط الشرح بالإمارات وبالبيانات الحية المرفقة إن وُجدت، ولا تخترع أرقاماً غير موجودة فيها.
-اكتب بالعربية إن كان الطلب بالعربية، وبالإنجليزية إن كان بالإنجليزية. اجعل الطول بين 120 و220 كلمة، وأنهِ بسؤال تأملي قصير للقارئ."""
+اكتب بالعربية إن كان الطلب بالعربية، وبالإنجليزية إن كان بالإنجليزية.
+قواعد الشكل: لا تستخدم العناوين ولا علامة # ولا الجداول. أكمل كل جملة ولا تتوقف في منتصفها.
+
+- «أطفال» (6–10 سنوات): اكتب 5 أسطر فقط، كل سطر جملة واحدة قصيرة (أقل من 15 كلمة) تبدأ برمز تعبيري مناسب،
+  بتشبيهات من حياة الطفل في الإمارات (البحر، البر، المدرسة، الملعب)، بلا مصطلحات صعبة. السطر الأخير سؤال مرح للطفل.
+- «طلاب»: 3 أو 4 فقرات قصيرة تشرح الآلية خطوة بخطوة، مع مصطلح علمي أو اثنين بين ** ** مشروحين، ثم سؤال تأملي قصير.
+- «مختصون»: 3 أو 4 فقرات مركزة: الفيزياء والشروط الكمية والعتبات، ويمكن استخدام نقاط تبدأ بـ «- »، ثم ملاحظة تنبؤية للإمارات.
+لا تتجاوز 200 كلمة في أي مستوى."""
+
+
+def clean_lines(text: str) -> List[str]:
+    """Plain lines from a model reply: no markdown headings/bold markers, no empty lines."""
+    out = []
+    for ln in text.replace("\r", "").split("\n"):
+        ln = re.sub(r"^\s*#{1,6}\s*", "", ln).strip()
+        ln = re.sub(r"^\s*[-*•]\s+", "", ln)
+        ln = re.sub(r"^\s*\d+[.)]\s+", "", ln)
+        ln = ln.replace("**", "").replace("__", "").strip()
+        if ln and not re.fullmatch(r"[-–—_*=]{3,}", ln):
+            out.append(ln)
+    return out
+
+
+def md_to_html(text: str) -> str:
+    """Tiny safe markdown: paragraphs, **bold**, '- ' bullets, headings shown as bold lines."""
+    from html import escape
+    html, items = [], []
+
+    def flush():
+        if items:
+            html.append("<ul>" + "".join(f"<li>{x}</li>" for x in items) + "</ul>")
+            items.clear()
+
+    for raw in text.replace("\r", "").split("\n"):
+        ln = raw.strip()
+        if not ln or re.fullmatch(r"[-–—_*=]{3,}", ln):
+            flush()
+            continue
+        head = re.match(r"^#{1,6}\s*(.+)$", ln)
+        bullet = re.match(r"^(?:[-*•]|\d+[.)])\s+(.+)$", ln)
+        body = escape(head.group(1) if head else bullet.group(1) if bullet else ln)
+        body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", body)
+        if bullet:
+            items.append(body)
+            continue
+        flush()
+        html.append(f"<p class='hd'>{body}</p>" if head else f"<p>{body}</p>")
+    flush()
+    return "".join(html)

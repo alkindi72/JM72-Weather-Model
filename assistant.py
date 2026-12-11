@@ -499,9 +499,11 @@ def ask_claude(question: str, context: str, api_key: str, model: str = "claude-h
                 notes.append(f"{m}: رد غير مفهوم")
                 break
             text = _extract_text(data)
-            if text:
-                return True, text
             stop = data.get("stop_reason") or "?"
+            if text and (stop != "max_tokens" or budget == 4000):
+                return True, text
+            if text:
+                continue  # cut off mid-sentence: ask again with a bigger budget
             kinds = ",".join(sorted({str(b.get("type")) for b in data.get("content") or [] if isinstance(b, dict)})) or "لا شيء"
             notes.append(f"{m}: stop={stop}, blocks={kinds}")
             if stop == "refusal":

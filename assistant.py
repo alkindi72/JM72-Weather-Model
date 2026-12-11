@@ -465,7 +465,8 @@ def explain_error(status: int, body: str) -> str:
 
 
 def ask_claude(question: str, context: str, api_key: str, model: str = "claude-haiku-5-5",
-               timeout: int = 40, workspace_id: str = "") -> Tuple[bool, str]:
+               timeout: int = 40, workspace_id: str = "", system: str = "",
+               max_tokens: int = 700) -> Tuple[bool, str]:
     headers = {"x-api-key": api_key.strip(), "anthropic-version": "2023-06-01", "content-type": "application/json"}
     if workspace_id.strip():
         headers["anthropic-workspace-id"] = workspace_id.strip()
@@ -476,7 +477,7 @@ def ask_claude(question: str, context: str, api_key: str, model: str = "claude-h
             r = requests.post(
                 "https://api.anthropic.com/v1/messages", headers=headers,
                 json={
-                    "model": m, "max_tokens": 700, "system": SYSTEM_AR,
+                    "model": m, "max_tokens": max_tokens, "system": system or SYSTEM_AR,
                     "messages": [{"role": "user", "content": f"<data>\n{context}\n</data>\n\nالسؤال: {question}"}],
                 },
                 timeout=timeout,

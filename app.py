@@ -1752,6 +1752,33 @@ def fetch_wave_points() -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_landmark_photos() -> Dict[str, Dict]:
+    """Optional real photos for the Living Sky: landmarks/<city>.jpg (+ optional <city>_mask.png, credits.json)."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "landmarks")
+    out: Dict[str, Dict] = {}
+    if not os.path.isdir(folder):
+        return out
+    try:
+        with open(os.path.join(folder, "credits.json"), encoding="utf-8") as fh:
+            credits = json.load(fh)
+    except Exception:
+        credits = {}
+    for key, *_ in dashboard_ai.CITIES:
+        for ext, mime in ((".jpg", "jpeg"), (".jpeg", "jpeg"), (".png", "png"), (".webp", "webp")):
+            path = os.path.join(folder, key + ext)
+            if os.path.isfile(path) and os.path.getsize(path) <= 3_000_000:
+                with open(path, "rb") as fh:
+                    item = {"src": f"data:image/{mime};base64," + base64.b64encode(fh.read()).decode(), "credit": credits.get(key, "")}
+                mpath = os.path.join(folder, key + "_mask.png")
+                if os.path.isfile(mpath):
+                    with open(mpath, "rb") as fh:
+                        item["mask"] = "data:image/png;base64," + base64.b64encode(fh.read()).decode()
+                out[key] = item
+                break
+    return out
+
+
 with tab1:
     from html import escape as _e1
     _ar1 = lang == "ar"
@@ -1833,7 +1860,7 @@ with tab1:
     _cities = dashboard_ai.city_payload(df, _now1, lang, station_label) if not df.empty else {"cities": []}
     head = _brief["headline"] if _brief else ""
     if _cities["cities"]:
-        components.html(home_views.living_sky(_cities, lang, _score, head), height=660)
+        components.html(home_views.living_sky(_cities, lang, _score, head, photos=load_landmark_photos()), height=660)
     else:
         st.warning(tr("بيانات التنبؤ غير متاحة الآن.", "Forecast data is unavailable right now."))
 

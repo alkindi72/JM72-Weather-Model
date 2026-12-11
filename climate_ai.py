@@ -208,6 +208,18 @@ def winter_totals(daily: pd.DataFrame) -> pd.DataFrame:
     return tot[tot["winter"].isin(full)].reset_index(drop=True)
 
 
+def winter_totals_monthly(monthly: pd.DataFrame) -> pd.DataFrame:
+    """Nov–Apr rainfall per winter from monthly totals (columns: time, latitude, longitude, precip)."""
+    m = monthly.dropna(subset=["precip"]).copy()
+    m["time"] = pd.to_datetime(m["time"])
+    m = m[m["time"].dt.month.isin([11, 12, 1, 2, 3, 4])]
+    m["winter"] = m["time"].dt.year + (m["time"].dt.month >= 11).astype(int)
+    m["point"] = m["latitude"].round(3).astype(str) + "," + m["longitude"].round(3).astype(str)
+    per_point = m.groupby(["winter", "point"]).agg(rain=("precip", "sum"), months=("precip", "size")).reset_index()
+    per_point = per_point[per_point["months"] == 6]  # complete winters only
+    return per_point.groupby("winter")["rain"].mean().rename("rain").reset_index()
+
+
 def winter_index(series: pd.DataFrame, winter: int, season: str = "NDJ") -> Optional[float]:
     """Index value for the season that defines a winter (NDJ of winter-1)."""
     year = winter - 1 if season in ("SON", "OND", "NDJ") else winter
@@ -371,7 +383,7 @@ def basin_of(lon: float) -> str:
 # --------------------------------------------------------------------------
 def smart_read(lang: str, roni: Optional[float], roni_season: str, weekly: Optional[float],
                dmi_now: Optional[float], gulf: Optional[Tuple[float, float]], arabian: Optional[Tuple[float, float]],
-               stats: Dict, month: int, active_arabian: int) -> Dict:
+               stats: Dict, month: int, active_arabian: int, rain_source: str = "ERA5") -> Dict:
     ar = lang == "ar"
     label, strength, _ = enso_phase(roni, lang)
     bullets: List[str] = []
@@ -393,8 +405,8 @@ def smart_read(lang: str, roni: Optional[float], roni_season: str, weekly: Optio
             pct = comp.loc["nino", "anom"]
             n = int(comp.loc["nino", "n"])
             bullets.append(
-                f"في {n} شتاءات نينيو منذ 1981 جاء متوسط أمطار الإمارات (نوفمبر–أبريل) {'أعلى' if pct >= 0 else 'أدنى'} من المعدل بنحو {abs(pct):.0f}٪ وفق بيانات ERA5."
-                if ar else f"Across {n} El Niño winters since 1981, UAE Nov–Apr rainfall averaged {abs(pct):.0f}% {'above' if pct >= 0 else 'below'} normal (ERA5)."
+                f"في {n} شتاءات نينيو منذ 1981 جاء متوسط أمطار الإمارات (نوفمبر–أبريل) {'أعلى' if pct >= 0 else 'أدنى'} من المعدل بنحو {abs(pct):.0f}٪ وفق بيانات {rain_source}."
+                if ar else f"Across {n} El Niño winters since 1981, UAE Nov–Apr rainfall averaged {abs(pct):.0f}% {'above' if pct >= 0 else 'below'} normal ({rain_source})."
             )
             if roni >= 1.5 and stats.get("strong_n"):
                 bullets.append(

@@ -2942,20 +2942,37 @@ def fetch_cyclones() -> Tuple[bool, Any]:
 
 
 @st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
+def fetch_chirps_winters() -> Tuple[bool, Any]:
+    """Nov–Apr UAE rainfall per winter from CHIRPS v2 (gauges + satellite), monthly since 1981."""
+    url = ("https://coastwatch.pfeg.noaa.gov/erddap/griddap/chirps20GlobalMonthlyP05.csv?"
+           "precip[(1981-01-01):1:(last)][(22.8):20:(26.0)][(51.8):20:(56.3)]")
+    ok_t, text = _get_text(url, timeout=90)
+    if not ok_t:
+        return False, text
+    try:
+        winters = climate_ai.winter_totals_monthly(climate_ai.parse_erddap_csv(text))
+        return (True, winters) if len(winters) >= 10 else (False, "too few winters")
+    except Exception as exc:
+        return False, str(exc)
+
+
+@st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
 def fetch_era5_rain() -> Tuple[bool, Any]:
+    """Fallback: ERA5 daily rain at three points since 1991 (kept small to stay within API limits)."""
     end = (utc_now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    pts = {k: ERA5_POINTS[k] for k in ("Abu Dhabi", "Al Ain", "Masafi")}
     try:
         r = om_get(om_url("archive"), {
-            "latitude": ",".join(str(v[0]) for v in ERA5_POINTS.values()),
-            "longitude": ",".join(str(v[1]) for v in ERA5_POINTS.values()),
-            "start_date": "1980-11-01", "end_date": end, "daily": "precipitation_sum", "timezone": "Asia/Dubai",
+            "latitude": ",".join(str(v[0]) for v in pts.values()),
+            "longitude": ",".join(str(v[1]) for v in pts.values()),
+            "start_date": "1990-11-01", "end_date": end, "daily": "precipitation_sum", "timezone": "Asia/Dubai",
         }, timeout=90)
         if r.status_code != 200:
             return False, f"HTTP {r.status_code}"
         blocks = r.json()
         blocks = blocks if isinstance(blocks, list) else [blocks]
         frames = []
-        for name, b in zip(ERA5_POINTS, blocks):
+        for name, b in zip(pts, blocks):
             d = b.get("daily") or {}
             frames.append(pd.DataFrame({"date": d.get("time") or [], "rain": d.get("precipitation_sum") or [], "point": name}))
         out = pd.concat(frames, ignore_index=True)
@@ -3068,14 +3085,21 @@ with tab6:
     )
 
     # ---------------- link to UAE rainfall (computed first, used by the smart read) ----------------
-    ok_e, era5 = fetch_era5_rain()
-    link, stats = pd.DataFrame(), {}
-    if ok_e and not enso.empty:
-        link = climate_ai.link_table(climate_ai.winter_totals(era5), enso, dmi if ok_d else None)
-        stats = climate_ai.link_stats(link)
+    link, stats, rain_source = pd.DataFrame(), {}, ""
+    if not enso.empty:
+        ok_ch, winters = fetch_chirps_winters()
+        if ok_ch:
+            rain_source = "CHIRPS"
+        else:
+            ok_e, era5 = fetch_era5_rain()
+            if ok_e:
+                winters, rain_source = climate_ai.winter_totals(era5), "ERA5"
+        if rain_source:
+            link = climate_ai.link_table(winters, enso, dmi if ok_d else None)
+            stats = climate_ai.link_stats(link)
 
     read = climate_ai.smart_read(lang, roni_now, roni_season, weekly_now, dmi_now, gulf_now, arab_now,
-                                 stats, uae_now.month, active_arab)
+                                 stats, uae_now.month, active_arab, rain_source or "ERA5")
     AI_CTX["ocean"] = read["headline"] + "\n" + "\n".join(read["bullets"])
     st.markdown(
         f"""<div class='ai-card' dir='{side}'>
@@ -3233,7 +3257,8 @@ with tab6:
     # ---------------- UAE link ----------------
     st.markdown(f"<div class='sec-mini'>{tr('الرابط مع أمطار الإمارات', 'Link to UAE rainfall')}</div>", unsafe_allow_html=True)
     if not stats:
-        st.info(tr("تعذر حساب الرابط الآن (أرشيف الأمطار أو المؤشر غير متاح).", "Could not compute the link now (rain archive or index unavailable)."))
+        why = tr("مؤشر النينيو غير متاح", "ENSO index unavailable") if enso.empty else tr("أرشيف الأمطار غير متاح", "rain archive unavailable")
+        st.info(tr(f"تعذر حساب الرابط الآن ({why}). أعد فتح التبويب بعد دقائق.", f"Could not compute the link now ({why}). Try again in a few minutes."))
     else:
         lc1, lc2 = st.columns([3, 2])
         with lc1:
@@ -3320,10 +3345,16 @@ with tab6:
                 )
         except Exception:
             pass
-        st.caption(tr(
-            "الأمطار من إعادة التحليل ERA5 (عبر Open-Meteo) لست نقاط في الدولة منذ شتاء 1980/81. ERA5 تقدير شبكي قد يختلف عن مقاييس المحطات، والارتباط لا يعني السببية.",
-            "Rainfall from the ERA5 reanalysis (via Open-Meteo) at six UAE points since winter 1980/81. ERA5 is a gridded estimate that can differ from gauges; correlation is not causation.",
-        ))
+        if rain_source == "CHIRPS":
+            st.caption(tr(
+                f"الأمطار من CHIRPS v2 (مقاييس المطر مع رصد الأقمار الصناعية) لشبكة نقاط تغطي الدولة، لـ {stats['n']} شتاءً منذ 1981/82. الارتباط لا يعني السببية.",
+                f"Rainfall from CHIRPS v2 (rain gauges blended with satellite estimates) over a grid of UAE points, {stats['n']} winters since 1981/82. Correlation is not causation.",
+            ))
+        else:
+            st.caption(tr(
+                "الأمطار من إعادة التحليل ERA5 (عبر Open-Meteo) لثلاث نقاط في الدولة منذ شتاء 1990/91 (مصدر احتياطي). ERA5 تقدير شبكي قد يختلف عن مقاييس المحطات، والارتباط لا يعني السببية.",
+                "Rainfall from the ERA5 reanalysis (via Open-Meteo) at three UAE points since winter 1990/91 (fallback source). ERA5 is a gridded estimate; correlation is not causation.",
+            ))
 
     # ---------------- our seas ----------------
     st.markdown(f"<div class='sec-mini'>{tr('حرارة بحارنا', 'Our seas')}</div>", unsafe_allow_html=True)
@@ -3425,7 +3456,7 @@ with tab6:
             "- **ثنائي القطب الهندي**: السلسلة الشهرية من NOAA PSL (HadISST)، وقيمة يومية آنية يحسبها 71wm من OISST بالفرق بين غرب المحيط الهندي وشرقه.\n"
             "- **حرارة البحار والخريطة**: NOAA OISST v2.1 (النسخة الأولية) عبر ERDDAP، وتتأخر نحو 3 أيام. الشذوذ مقارنة بمعدل 1971–2000.\n"
             "- **الأعاصير**: نظام GDACS العالمي للإنذار من الكوارث (بيانات JTWC).\n"
-            "- **رابط الإمارات**: أمطار ERA5 لست نقاط منذ 1980، والأرقام القياسية اليومية من ملف سجلات الدولة في المشروع.\n"
+            "- **رابط الإمارات**: أمطار CHIRPS v2 الشهرية (مقاييس مع أقمار صناعية) منذ 1981، واحتياطياً ERA5، والأرقام القياسية اليومية من ملف سجلات الدولة في المشروع.\n"
             "- **التوقع**: طريقة التماثل التاريخي من 71wm (إحصائية بسيطة)، وليست بديلاً عن التوقعات الديناميكية الرسمية.",
             "- **ENSO index**: NOAA CPC Relative ONI (RONI), official since February 2026, with the traditional ONI as fallback. Weekly readings for the four Niño regions from wksst9120.\n"
             "- **Indian Ocean Dipole**: monthly series from NOAA PSL (HadISST), plus a live daily value 71wm computes from OISST (west minus east Indian Ocean).\n"

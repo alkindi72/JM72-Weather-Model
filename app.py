@@ -22,6 +22,7 @@ import streamlit as st
 import bulletin
 import dust as dustlib
 import forecast_ai
+import stations_ai
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -143,6 +144,19 @@ st.markdown(
   .dust-head .dust-adv { color: #475569 !important; font-size: 16px !important; }
   .lv-badge { display: inline-block; color: #fff !important; border-radius: 999px; padding: 3px 12px; font-weight: 800; font-size: 14px !important; white-space: nowrap; }
   .dust-matrix td { min-width: 92px; }
+  /* ---------- smart observation centre ---------- */
+  .src-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .src-chip { display: inline-block; background: #ffffff; border: 1px solid #d5dee8; border-radius: 999px; padding: 4px 12px; font-size: 14px !important; font-weight: 700; color: #102a43 !important; }
+  .src-chip.live { background: #ecfdf5; border-color: #a7f3d0; color: #065f46 !important; }
+  .src-chip.model { background: #f8fafc; color: #64748b !important; }
+  .st-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .st-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 14px; box-shadow: 0 8px 20px rgba(16,42,67,.06); }
+  .st-name { font-weight: 800; font-size: 17px !important; color: #102a43 !important; }
+  .st-meta { color: #64748b !important; font-size: 13px !important; margin: 2px 0 6px; }
+  .st-temp { font-size: 38px !important; font-weight: 800; color: #b91c1c !important; margin: 6px 0; }
+  .st-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 14px !important; }
+  .st-grid span { font-size: 14px !important; }
+  .st-err { margin-top: 8px; background: #f1f5f9; border-radius: 10px; padding: 4px 10px; font-size: 13.5px !important; font-weight: 700; }
   /* ---------- smart forecast centre ---------- */
   .ai-card { background: linear-gradient(135deg, #0b1f33 0%, #123b52 55%, #3b2f12 120%); border: 1px solid rgba(212,175,55,.5); border-radius: 22px; padding: 18px 22px; margin: 6px 0 16px; box-shadow: 0 16px 36px rgba(8,20,32,.25); }
   .ai-card * { color: #eaf4fb !important; }
@@ -1874,18 +1888,7 @@ with tab2:
                 "This is an automated analysis of model output, not an official forecast.",
             ))
 
-AIRPORTS = {
-    "OMAA": "مطار زايد الدولي",
-    "OMDB": "مطار دبي",
-    "OMDW": "مطار آل مكتوم",
-    "OMAL": "مطار العين",
-    "OMSJ": "مطار الشارقة",
-    "OMRK": "مطار رأس الخيمة",
-    "OMFJ": "مطار الفجيرة",
-    "OMAD": "مطار البطين",
-    "OMDL": "مطار دلما",
-    "OMBY": "مطار صير بني ياس",
-}
+OBS_ICAOS = [s.icao for s in stations_ai.STATIONS if s.icao]
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -1893,7 +1896,7 @@ def fetch_metar() -> Tuple[bool, Any]:
     try:
         response = requests.get(
             "https://aviationweather.gov/api/data/metar",
-            params={"ids": ",".join(AIRPORTS), "format": "json"},
+            params={"ids": ",".join(OBS_ICAOS), "format": "json"},
             timeout=25,
         )
         response.raise_for_status()
@@ -1902,103 +1905,353 @@ def fetch_metar() -> Tuple[bool, Any]:
         return False, str(exc)
 
 
-with tab4:
-    st.markdown(tr("#### الرصد الفعلي للمطارات", "#### Live airport observations"))
-    st.caption(tr(
-        "قراءات METAR الفعلية من مطارات الدولة عبر شبكة أرصاد الطيران، وتتجدد كل عشر دقائق. المركز الوطني لا يتيح واجهة مفتوحة لبقية المحطات الأرضية.",
-        "Live METAR from UAE airports via the aviation weather network, refreshed every ten minutes. NCM does not publish an open feed for the other surface stations.",
-    ))
-    metar_ok, metars = fetch_metar()
-    if not metar_ok:
-        st.warning(tr(f"تعذر جلب الرصد: {metars}", f"Observations unavailable: {metars}"))
-    elif metars:
-        def phenomenon(raw: str) -> str:
-            text = raw.upper()
-            hits = []
-            if any(code in text.split() for code in ("FG", "BCFG", "PRFG", "FZFG", "MIFG")):
-                hits.append(tr("ضباب", "Fog"))
-            if any(code in text for code in ("TSRA", "TS", "VCTS", "+TS", "CB")):
-                hits.append(tr("عاصفة أو سحب ركامية CB", "Storm or CB"))
-            if any(code in text.split() for code in ("RA", "SHRA", "DZ", "+RA", "SHRA")):
-                hits.append(tr("مطر", "Rain"))
-            if any(code in text.split() for code in ("DU", "SA", "BLDU", "BLSA", "SS", "DS", "DRDU", "DRSA")):
-                hits.append(tr("غبار", "Dust"))
-            return "، ".join(hits) if lang == "ar" else ", ".join(hits)
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_synop() -> Tuple[bool, Any]:
+    """Latest SYNOP reports (WMO block 41) from Ogimet, decoded for UAE stations."""
+    end = utc_now()
+    begin = end - timedelta(hours=7)
+    try:
+        response = requests.get(
+            "https://www.ogimet.com/cgi-bin/getsynop",
+            params={"block": "41", "begin": begin.strftime("%Y%m%d%H00"), "end": end.strftime("%Y%m%d%H59")},
+            timeout=25, headers={"User-Agent": "71wm-weather/1.0"},
+        )
+        if response.status_code != 200 or "AAXX" not in response.text:
+            return False, f"HTTP {response.status_code}"
+        wanted = [s.wmo for s in stations_ai.STATIONS if s.wmo]
+        return True, stations_ai.parse_ogimet(response.text, wanted)
+    except Exception as exc:
+        return False, str(exc)
 
-        def visibility_text(raw: str) -> str:
-            parts = str(raw).upper().split()
-            if "CAVOK" in parts:
-                return tr("10 كم أو أكثر", "10 km or more")
-            for token in parts:
-                if token.isdigit() and len(token) == 4:
-                    meters = int(token)
-                    if meters >= 9999:
-                        return tr("10 كم أو أكثر", "10 km or more")
-                    if meters >= 1000:
-                        return f"{meters / 1000:.1f} " + tr("كم", "km")
-                    return f"{meters} " + tr("م", "m")
-            return "—"
 
-        rows_obs = []
-        for item in metars:
-            code = item.get("icaoId", "")
-            raw = item.get("rawOb", "")
-            event = phenomenon(raw)
-            rows_obs.append({
-                tr("المطار", "Airport"): f"{AIRPORTS.get(code, code)} ({code})",
-                tr("الحالة", "Status"): event or tr("مستقر", "Quiet"),
-                tr("الحرارة", "Temperature"): f"{item.get('temp', '—')} °C",
-                tr("الندى", "Dew point"): f"{item.get('dewp', '—')} °C",
-                tr("الرياح", "Wind"): f"{item.get('wdir', 'VRB')}° / {item.get('wspd', '—')} kt",
-                tr("الرؤية", "Visibility"): visibility_text(raw),
-                tr("التقرير", "Report"): raw,
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_station_model() -> Tuple[bool, Any]:
+    """Model values now and for the next 48 h at every catalogue station."""
+    cat = stations_ai.STATIONS
+    try:
+        r = om_get(om_url("forecast"), {
+            "latitude": ",".join(str(s.lat) for s in cat),
+            "longitude": ",".join(str(s.lon) for s in cat),
+            "current": "temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,"
+                       "wind_gusts_10m,pressure_msl,weather_code,visibility",
+            "hourly": "temperature_2m,relative_humidity_2m,wind_speed_10m",
+            "forecast_days": 3, "timezone": "Asia/Dubai",
+        }, timeout=40)
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        blocks = r.json()
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        now_vals, hourly = [], []
+        for b in blocks:
+            c = b.get("current") or {}
+            vis = c.get("visibility")
+            now_vals.append({
+                "temp": c.get("temperature_2m"), "rh": c.get("relative_humidity_2m"), "dew": c.get("dew_point_2m"),
+                "wind": c.get("wind_speed_10m"), "wdir": c.get("wind_direction_10m"), "gust": c.get("wind_gusts_10m"),
+                "pres": c.get("pressure_msl"), "vis": min(vis / 1000, 10.0) if isinstance(vis, (int, float)) else None,
+                "wx": stations_ai.model_wx(c.get("weather_code")),
             })
-        frame_obs = pd.DataFrame(rows_obs)
-        status_col = tr("الحالة", "Status")
-        quiet = tr("مستقر", "Quiet")
+            h = b.get("hourly") or {}
+            hourly.append(pd.DataFrame({"time": pd.to_datetime(h.get("time") or []), "temp": h.get("temperature_2m"),
+                                        "rh": h.get("relative_humidity_2m"), "wind": h.get("wind_speed_10m")}))
+        return True, {"now": now_vals, "hourly": hourly}
+    except Exception as exc:
+        return False, str(exc)
 
-        def paint(row):
-            if row[status_col] != quiet:
-                return ["background-color: #7F1D1D; color: #FEE2E2"] * len(row)
-            return [""] * len(row)
 
-        st.dataframe(frame_obs.style.apply(paint, axis=1), use_container_width=True, hide_index=True)
-    st.markdown("---")
-    if df.empty:
-        st.warning(tr("لا توجد محطات للعرض.", "No stations to show."))
+OBS_VARS = [
+    # key, ar, en, column, colorscale, range, unit
+    ("temp", "الحرارة", "Temperature", "temp", "RdYlBu_r", None, "°"),
+    ("rh", "الرطوبة", "Humidity", "rh", "YlGnBu", (0, 100), "%"),
+    ("spread", "فارق الندى (خطر الضباب)", "Dew-point spread (fog risk)", "spread", "Greys", (0, 15), "°"),
+    ("wind", "الرياح", "Wind", "wind", "Viridis", (0, 50), " km/h"),
+    ("vis", "مدى الرؤية", "Visibility", "vis", "Cividis", (0, 10), " km"),
+    ("pres", "الضغط", "Pressure", "pres", "Spectral_r", None, " hPa"),
+    ("err", "خطأ النموذج", "Model error", "err_temp", "RdBu_r", (-5, 5), "°"),
+]
+
+
+with tab4:
+    st.markdown(
+        f"<div class='sec-title'><span>📡</span>{tr('مركز الرصد الذكي', 'Smart observation centre')}</div>"
+        f"<div class='sec-sub'>{tr('شبكة محطات الدولة المسجلة بأرقام المنظمة العالمية للأرصاد الجوية، مع الرصد الحي حيث يتوفر، ومقارنته بالنموذج لتحسين التنبؤ.', 'UAE stations with WMO numbers, live observations where available, compared with the model to sharpen the forecast.')}</div>",
+        unsafe_allow_html=True,
+    )
+    m_ok, metars = fetch_metar()
+    s_ok, synops = fetch_synop()
+    mod_ok, mod = fetch_station_model()
+    now_utc = pd.Timestamp(utc_now())
+    obs = stations_ai.build_table(
+        metars if m_ok and isinstance(metars, list) else [],
+        synops if s_ok and isinstance(synops, dict) else {},
+        mod["now"] if mod_ok else [],
+        now_utc,
+    )
+    obs["label"] = obs["name_ar"] if lang == "ar" else obs["name_en"]
+    n_metar = int((obs["source"] == "METAR").sum())
+    n_synop = int((obs["source"] == "SYNOP").sum())
+    n_model = int((obs["source"] == "MODEL").sum())
+
+    chips = (
+        f"<span class='src-chip live'>🟢 METAR {n_metar}</span>"
+        f"<span class='src-chip live'>🟢 SYNOP {n_synop}</span>"
+        f"<span class='src-chip model'>⚪ {tr('تقدير النموذج', 'Model estimate')} {n_model}</span>"
+        f"<span class='src-chip'>{tr('إجمالي المحطات', 'Total stations')} {len(obs)}</span>"
+        f"<span class='src-chip'>{tr('منشورة في نظام WIS2', 'Published on WIS2')} {int(obs['wis2'].sum())}</span>"
+    )
+    st.markdown(f"<div class='src-row' dir='{side}'>{chips}</div>", unsafe_allow_html=True)
+    if not s_ok:
+        st.caption(tr("تقارير SYNOP غير متاحة الآن من Ogimet؛ تُعرض قيم النموذج لمحطات غير المطارات.",
+                      "SYNOP reports are unavailable from Ogimet right now; non-airport stations show model values."))
+    if obs["temp"].isna().all():
+        st.warning(tr("تعذر جلب الرصد وقيم النموذج الآن.", "Observations and model values are unavailable right now."))
     else:
-        names = sorted(df["Station"].unique())
-        s1, s2 = st.columns(2)
-        one = s1.selectbox(tr("المحطة", "Station"), names, index=0)
-        two = s2.selectbox(tr("قارن مع", "Compare with"), [tr("بدون", "None")] + names, index=0)
-        series = df[df["Station"] == one]
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=series["Time"], y=series["Temperature"], name=f"{one} °C", line=dict(color="#38bdf8")))
-        fig.add_trace(go.Scatter(x=series["Time"], y=series["Apparent Temp"], name=tr("الإحساس °C", "Feels-like °C"), line=dict(color="#f59e0b", dash="dot")))
-        if two not in ("بدون", "None"):
-            other = df[df["Station"] == two]
-            fig.add_trace(go.Scatter(x=other["Time"], y=other["Temperature"], name=f"{two} °C", line=dict(color="#d4af37")))
-        fig.update_layout(height=360, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", title=tr("مقارنة الحرارة °C", "Temperature comparison °C"))
-        st.plotly_chart(fig, use_container_width=True)
-        slot = st.select_slider(tr("جدول الوقت", "Table time"), options=timeline_str, key="table_time")
-        table = df[df["Time"] == slot].sort_values("Apparent Temp", ascending=False).copy()
-        unit = "كم/س" if lang == "ar" else "km/h"
-        show = pd.DataFrame({
-            tr("المحطة", "Station"): table["Station"],
-            tr("القطاع", "Sector"): table["Sector"].map(lambda s: s if lang == "ar" else SECTOR_EN.get(s, s)),
-            tr("الحرارة", "Temperature"): table["Temperature"].map(lambda v: f"{v:.1f} °C"),
-            tr("الإحساس", "Feels-like"): table["Apparent Temp"].map(lambda v: f"{v:.1f} °C"),
-            tr("الرطوبة", "Humidity"): table["Humidity"].map(lambda v: f"{v:.0f}%"),
-            tr("الرياح", "Wind"): table["Wind"].map(lambda v: f"{v:.0f} {unit}"),
-            tr("الهبات", "Gusts"): table["Gust"].map(lambda v: f"{v:.0f} {unit}"),
-            tr("أمطار رعدية", "Thunderstorm rain"): table["Storm Probability"].map(lambda v: f"{v:.0f}%"),
-            tr("ضباب", "Fog"): table["Fog Probability"].map(lambda v: f"{v:.0f}%"),
-            tr("سحب الكوس", "Al-Kous"): table["AlKous Prob"].map(lambda v: f"{v:.0f}%"),
-            tr("رذاذ", "Drizzle"): table["Drizzle Prob"].map(lambda v: f"{v:.0f}%"),
-            tr("الشمال", "Shamal"): table["Shamal Index"].map(lambda v: f"{v:.0f}%"),
+        local_hour = int(uae_now.hour)
+        ins = stations_ai.insights(obs.dropna(subset=["temp"]), local_hour, lang)
+        ver = ins["verification"]
+
+        # ---------------- smart read ----------------
+        st.markdown(
+            f"""<div class='ai-card' dir='{side}'>
+  <div class='ai-top'><span class='ai-tag'>✨ {tr('قراءة الوضع الراهن', 'Current conditions read')}</span>
+  <span class='ai-conf' style='background:#0e7490'>{tr('رصد حي', 'Live')} {n_metar + n_synop} / {len(obs)}</span></div>
+  <p class='ai-head'>{ins['headline']}</p>
+  <ul>{''.join(f'<li>{b}</li>' for b in ins['bullets'])}</ul>
+</div>""",
+            unsafe_allow_html=True,
+        )
+
+        # ---------------- key numbers ----------------
+        k1, k2, k3, k4 = st.columns(4)
+        live = obs[obs["live"]]
+        base = live if len(live) >= 3 else obs
+        k1.metric(tr("متوسط الحرارة", "Mean temperature"), f"{base['temp'].mean():.1f}°",
+                  tr("من الرصد الحي", "from live obs") if len(live) >= 3 else tr("تقدير النموذج", "model estimate"), delta_color="off")
+        k2.metric(tr("متوسط الرطوبة", "Mean humidity"), f"{base['rh'].mean():.0f}%", delta_color="off")
+        if ver.get("n"):
+            k3.metric(tr("خطأ النموذج في الحرارة", "Model temperature error"), f"{ver['mae_t']:.1f}°",
+                      f"{tr('انحياز', 'bias')} {ver['bias_t']:+.1f}°", delta_color="off")
+        else:
+            k3.metric(tr("خطأ النموذج في الحرارة", "Model temperature error"), "—", tr("لا رصد حي", "no live obs"), delta_color="off")
+        active = obs[obs["live"] & obs["wx"].notna()]
+        k4.metric(tr("محطات تسجّل ظواهر", "Stations reporting weather"), f"{len(active)}",
+                  stations_ai.wx_label(active["wx"].iloc[0], lang) if not active.empty else tr("لا ظواهر", "none"), delta_color="off")
+
+        # ---------------- map ----------------
+        st.markdown(f"<div class='sec-mini'>{tr('خريطة المحطات', 'Station map')}</div>", unsafe_allow_html=True)
+        var_labels = [tr(a, e) for _, a, e, *_ in OBS_VARS]
+        pick = st.radio(tr("المتغير", "Variable"), var_labels, horizontal=True, key="obs_var", label_visibility="collapsed")
+        vkey, var_ar, var_en, vcol, vscale, vrange, vunit = OBS_VARS[var_labels.index(pick)]
+        shown = obs.dropna(subset=[vcol])
+        mcol, pcol = st.columns([3, 1])
+        with mcol:
+            if shown.empty:
+                st.info(tr("لا توجد قيم لهذا المتغير الآن.", "No values for this variable right now."))
+            else:
+                lo, hi = vrange if vrange else (float(shown[vcol].min()), float(shown[vcol].max()) + 0.1)
+                fig = go.Figure()
+                for is_live, part in shown.groupby("live"):
+                    fig.add_trace(go.Scattermapbox(
+                        lat=part["lat"], lon=part["lon"], mode="markers+text",
+                        marker=dict(size=19 if is_live else 12, color=part[vcol], colorscale=vscale, cmin=lo, cmax=hi,
+                                    opacity=0.95 if is_live else 0.5,
+                                    colorbar=dict(title=vunit.strip() or "", thickness=12, len=0.6) if is_live else None,
+                                    showscale=bool(is_live)),
+                        text=part[vcol].map(lambda v: f"{v:.0f}" if vkey not in ("vis", "err") else f"{v:.1f}"),
+                        textposition="top center", textfont=dict(size=11, color="#0f172a"),
+                        name=tr("رصد حي", "Live") if is_live else tr("تقدير النموذج", "Model estimate"),
+                        customdata=part[["label", "source", "wmo"]].fillna("").values,
+                        hovertemplate="<b>%{customdata[0]}</b><br>WMO %{customdata[2]} · %{customdata[1]}<br>%{text}" + vunit + "<extra></extra>",
+                    ))
+                fig.update_layout(mapbox_style="carto-positron", mapbox_center=dict(lat=24.3, lon=54.3), mapbox_zoom=6.0,
+                                  height=560, margin=dict(l=0, r=0, t=0, b=0),
+                                  legend=dict(orientation="h", y=0.02, x=0.01, bgcolor="rgba(255,255,255,.85)"))
+                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False, "scrollZoom": True})
+        with pcol:
+            if not shown.empty:
+                asc = vkey in ("spread", "vis")
+                top = shown.sort_values(vcol, ascending=asc).head(7)
+                rng = max(float(shown[vcol].abs().max()), 0.1)
+                bars = "".join(
+                    f"<div class='rk-row'><span>{'🟢' if r['live'] else '⚪'} {r['label']}</span><b>{r[vcol]:.1f}{vunit.strip()}</b>"
+                    f"<div class='rk-bar'><i style='width:{max(4, abs(r[vcol]) / rng * 100):.0f}%'></i></div></div>"
+                    for _, r in top.iterrows()
+                )
+                title = tr("الأدنى", "Lowest") if asc else tr("الأعلى", "Highest")
+                st.markdown(f"<div class='side-panel' dir='{side}'><div class='bl-label'>{title}: {tr(var_ar, var_en)}</div>{bars}</div>",
+                            unsafe_allow_html=True)
+
+        # ---------------- regional comparison ----------------
+        st.markdown(f"<div class='sec-mini'>{tr('مقارنة المناطق', 'Regional comparison')}</div>", unsafe_allow_html=True)
+        reg = obs.groupby("region").agg(temp=("temp", "mean"), tmax=("temp", "max"), tmin=("temp", "min"),
+                                        rh=("rh", "mean"), wind=("wind", "mean"), n=("label", "count"),
+                                        live=("live", "sum")).reindex([k for k in bulletin.ORDER if k in set(obs["region"])])
+        reg_names = [stations_ai.region_label(k, lang) for k in reg.index]
+        rc = make_subplots(rows=1, cols=3, subplot_titles=(tr("الحرارة °", "Temperature °"), tr("الرطوبة %", "Humidity %"), tr("الرياح كم/س", "Wind km/h")))
+        rc.add_trace(go.Bar(x=reg_names, y=reg["temp"], marker_color="#ef4444",
+                            error_y=dict(type="data", symmetric=False, array=reg["tmax"] - reg["temp"], arrayminus=reg["temp"] - reg["tmin"], color="#7f1d1d"),
+                            text=reg["temp"].round(1), textposition="outside", showlegend=False), row=1, col=1)
+        rc.add_trace(go.Bar(x=reg_names, y=reg["rh"], marker_color="#0ea5e9", text=reg["rh"].round(0), textposition="outside", showlegend=False), row=1, col=2)
+        rc.add_trace(go.Bar(x=reg_names, y=reg["wind"], marker_color="#14b8a6", text=reg["wind"].round(0), textposition="outside", showlegend=False), row=1, col=3)
+        rc.update_layout(height=360, margin=dict(l=8, r=8, t=40, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff", font=dict(size=13))
+        rc.update_yaxes(gridcolor="#eef2f7")
+        st.plotly_chart(rc, use_container_width=True, config={"displayModeBar": False})
+        st.caption(tr("الخطوط الرأسية على أعمدة الحرارة تبيّن المدى بين أدنى وأعلى محطة في المنطقة.",
+                      "Vertical lines on the temperature bars show the range between the coolest and warmest station in each region."))
+
+        # ---------------- model verification ----------------
+        st.markdown(f"<div class='sec-mini'>{tr('تحقق النموذج من الرصد', 'Model vs observations')}</div>", unsafe_allow_html=True)
+        checked = obs[obs["live"] & obs["err_temp"].notna()].sort_values("err_temp")
+        if checked.empty:
+            st.info(tr("لا توجد محطات رصد حي الآن لمقارنة النموذج بها.", "No live stations right now to check the model against."))
+        else:
+            vc1, vc2 = st.columns([3, 2])
+            with vc1:
+                ef = go.Figure(go.Bar(
+                    y=checked["label"], x=checked["err_temp"], orientation="h",
+                    marker_color=["#dc2626" if v > 0 else "#2563eb" for v in checked["err_temp"]],
+                    text=checked["err_temp"].map(lambda v: f"{v:+.1f}°"), textposition="outside",
+                    hovertemplate="%{y}: %{x:+.1f}°<extra></extra>",
+                ))
+                ef.add_vline(x=0, line_color="#334155")
+                ef.update_layout(height=max(260, 28 * len(checked) + 60), margin=dict(l=8, r=8, t=10, b=8),
+                                 paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                                 xaxis=dict(title=tr("النموذج ناقص الرصد (°)", "Model minus observed (°)"), gridcolor="#eef2f7", zeroline=False),
+                                 yaxis=dict(automargin=True), font=dict(size=13))
+                st.plotly_chart(ef, use_container_width=True, config={"displayModeBar": False})
+            with vc2:
+                rows_v = ""
+                by_reg = ver["by_region"].reindex([k for k in bulletin.ORDER if k in ver["by_region"].index])
+                for k, r in by_reg.iterrows():
+                    col = "#dc2626" if r["mean"] > 0.5 else ("#2563eb" if r["mean"] < -0.5 else "#16a34a")
+                    word = tr("أدفأ", "warm") if r["mean"] > 0.5 else (tr("أبرد", "cold") if r["mean"] < -0.5 else tr("متوافق", "on target"))
+                    rows_v += (f"<tr><td class='bl-reg'>{stations_ai.region_label(k, lang)}</td><td style='color:{col};font-weight:800'><span dir='ltr'>{r['mean']:+.1f}°</span></td>"
+                               f"<td>{word}</td><td>{int(r['count'])}</td></tr>")
+                st.markdown(
+                    f"<table class='bl-table' dir='{side}'><thead><tr><th>{tr('المنطقة', 'Region')}</th><th>{tr('الانحياز', 'Bias')}</th>"
+                    f"<th>{tr('النموذج', 'Model')}</th><th>{tr('محطات', 'Stations')}</th></tr></thead><tbody>{rows_v}</tbody></table>",
+                    unsafe_allow_html=True,
+                )
+                extra = []
+                if ver.get("mae_rh") is not None:
+                    extra.append(f"{tr('خطأ الرطوبة', 'Humidity error')} {ver['mae_rh']:.0f}%")
+                if ver.get("mae_w") is not None:
+                    extra.append(f"{tr('خطأ الرياح', 'Wind error')} {ver['mae_w']:.0f} {tr('كم/س', 'km/h')}")
+                st.caption(" · ".join(extra))
+
+        # ---------------- station comparison with corrected outlook ----------------
+        st.markdown(f"<div class='sec-mini'>{tr('مقارنة المحطات والتوقع المصحَّح', 'Compare stations and corrected outlook')}</div>", unsafe_allow_html=True)
+        labels_all = obs["label"].tolist()
+        default_cmp = obs[obs["live"]]["label"].head(3).tolist() or labels_all[:3]
+        chosen = st.multiselect(tr("اختر حتى 4 محطات", "Pick up to 4 stations"), labels_all, default=default_cmp,
+                                max_selections=4, key="obs_cmp")
+        if chosen:
+            cards = ""
+
+            def fmt(v, spec: str) -> str:
+                return format(v, spec) if pd.notna(v) else "—"
+
+            for name in chosen:
+                r = obs[obs["label"] == name].iloc[0]
+                d = "" if pd.isna(r["wdir"]) else (bulletin.DIR_AR if lang == "ar" else bulletin.DIR_EN)[int(((r["wdir"] + 22.5) % 360) // 45)]
+                age = ""
+                if pd.notna(r["age_h"]):
+                    mins = max(0, int(round(r["age_h"] * 60)))
+                    age = (f" · {tr('قبل', '')} {mins} {tr('دقيقة', 'min ago')}" if mins < 60
+                           else f" · {tr('قبل', '')} {r['age_h']:.1f} {tr('ساعة', 'h ago')}")
+                badge = (f"<span class='src-chip live'>🟢 {r['source']}{age}</span>"
+                         if r["live"] else f"<span class='src-chip model'>⚪ {tr('تقدير النموذج', 'Model estimate')}</span>")
+                cards += (
+                    f"<div class='st-card'><div class='st-name'>{name}</div>"
+                    f"<div class='st-meta'>WMO {int(r['wmo']) if pd.notna(r['wmo']) else '—'} · {stations_ai.region_label(r['region'], lang)} · {r['elev']:.0f} {tr('م', 'm')}</div>{badge}"
+                    f"<div class='st-temp'>{fmt(r['temp'], '.1f')}°</div>"
+                    f"<div class='st-grid'><span>💧 {fmt(r['rh'], '.0f')}%</span><span>🌡️ {tr('الندى', 'Dew')} {fmt(r['dew'], '.0f')}°</span>"
+                    f"<span>🧭 {d} {fmt(r['wind'], '.0f')} {tr('كم/س', 'km/h')}</span>"
+                    f"<span>👁️ {fmt(r['vis'], '.1f')} {tr('كم', 'km')}</span>"
+                    f"<span>⏱️ {fmt(r['pres'], '.0f')} hPa</span><span>{stations_ai.wx_label(r['wx'], lang)}</span></div>"
+                    + (f"<div class='st-err'>{tr('خطأ النموذج', 'Model error')} <span dir='ltr'>{r['err_temp']:+.1f}°</span></div>" if pd.notna(r["err_temp"]) else "")
+                    + "</div>"
+                )
+            st.markdown(f"<div class='st-cards' dir='{side}'>{cards}</div>", unsafe_allow_html=True)
+
+            if mod_ok:
+                palette = ["#dc2626", "#2563eb", "#059669", "#7c3aed"]
+                cf = go.Figure()
+                now_local = pd.Timestamp(uae_now).floor("h")
+                for color, name in zip(palette, chosen):
+                    i = obs.index[obs["label"] == name][0]
+                    h = mod["hourly"][i] if i < len(mod["hourly"]) else pd.DataFrame()
+                    if h.empty:
+                        continue
+                    h = h[(h["time"] >= now_local) & (h["time"] <= now_local + pd.Timedelta(hours=48))].reset_index(drop=True)
+                    cf.add_trace(go.Scatter(x=h["time"], y=h["temp"], name=f"{name} · {tr('النموذج', 'model')}",
+                                            line=dict(color=color, width=1.5, dash="dot")))
+                    err = obs.loc[i, "err_temp"]
+                    if pd.notna(err):
+                        cf.add_trace(go.Scatter(x=h["time"], y=stations_ai.corrected_series(h["temp"], float(err)),
+                                                name=f"{name} · {tr('مصحَّح بالرصد', 'corrected')}", line=dict(color=color, width=3)))
+                        cf.add_trace(go.Scatter(x=[now_local], y=[obs.loc[i, "temp"]], mode="markers", showlegend=False,
+                                                marker=dict(size=13, color=color, line=dict(color="#fff", width=2)),
+                                                hovertemplate=f"{name}: %{{y:.1f}}° ({tr('رصد', 'observed')})<extra></extra>"))
+                cf.update_layout(height=400, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                                 yaxis=dict(title="°C", gridcolor="#eef2f7"), xaxis=dict(gridcolor="#f1f5f9"),
+                                 legend=dict(orientation="h", y=-0.2), hovermode="x unified", font=dict(size=13))
+                st.plotly_chart(cf, use_container_width=True, config={"displayModeBar": False})
+                st.caption(tr(
+                    "الخط المتقطع توقع النموذج، والخط العريض التوقع بعد طرح خطأ النموذج الحالي عند المحطة، ويتلاشى التصحيح تدريجياً خلال 12 ساعة. النقطة هي الرصد الحالي.",
+                    "Dotted: model forecast. Bold: forecast after removing the station's current model error, fading out over 12 hours. Dot: current observation.",
+                ))
+
+        # ---------------- full table ----------------
+        st.markdown(f"<div class='sec-mini'>{tr('جدول جميع المحطات', 'All stations')}</div>", unsafe_allow_html=True)
+        only_live = st.toggle(tr("الرصد الحي فقط", "Live only"), key="obs_live_only")
+        tbl = obs[obs["live"]] if only_live else obs
+        full = pd.DataFrame({
+            tr("المحطة", "Station"): tbl["label"],
+            "WMO": tbl["wmo"].map(lambda v: f"{int(v)}" if pd.notna(v) else "—"),
+            "ICAO": tbl["icao"].replace("", "—"),
+            tr("المنطقة", "Region"): tbl["region"].map(lambda k: stations_ai.region_label(k, lang)),
+            tr("المصدر", "Source"): tbl["source"].map(lambda s: tr("نموذج", "Model") if s == "MODEL" else s),
+            tr("الحرارة °", "Temp °"): tbl["temp"].round(1),
+            tr("الندى °", "Dew °"): tbl["dew"].round(1),
+            tr("الرطوبة %", "RH %"): tbl["rh"].round(0),
+            tr("الرياح كم/س", "Wind km/h"): tbl["wind"].round(0),
+            tr("الاتجاه °", "Dir °"): tbl["wdir"].round(0),
+            tr("الرؤية كم", "Vis km"): tbl["vis"].round(1),
+            tr("الضغط", "Pressure"): tbl["pres"].round(1),
+            tr("الطقس", "Weather"): tbl["wx"].map(lambda c: stations_ai.wx_label(c, lang)),
+            tr("خطأ النموذج °", "Model err °"): tbl["err_temp"].round(1),
+            tr("منشورة في WIS2", "On WIS2"): tbl["wis2"].map(lambda b: "✓" if b else ""),
         })
-        st.dataframe(show, use_container_width=True, hide_index=True)
-        st.download_button(tr("تنزيل هذه اللقطة CSV", "Download this snapshot CSV"), show.to_csv(index=False).encode("utf-8-sig"), "71wm_snapshot.csv", "text/csv")
+        st.dataframe(full, use_container_width=True, hide_index=True, height=420)
+        st.download_button(tr("⬇️ تنزيل الجدول CSV", "⬇️ Download table CSV"), full.to_csv(index=False).encode("utf-8-sig"),
+                           f"71wm_stations_{uae_now:%Y%m%d_%H%M}.csv", "text/csv")
+
+        with st.expander(tr("التقارير الخام (METAR / SYNOP)", "Raw reports (METAR / SYNOP)")):
+            raws = obs[obs["live"] & (obs["raw"] != "")]
+            if raws.empty:
+                st.caption(tr("لا توجد تقارير حية الآن.", "No live reports right now."))
+            for _, r in raws.iterrows():
+                st.code(f"{r['label']} ({r['source']})\n{r['raw']}", language=None)
+
+        with st.expander(tr("مصادر البيانات ومنهجية المقارنة", "Data sources and method")):
+            st.markdown(tr(
+                "- **قائمة المحطات**: 18 محطة ينشرها المركز الوطني للأرصاد على نظام المعلومات WIS2 التابع للمنظمة العالمية للأرصاد الجوية كل 3 ساعات، "
+                "ومحطات المطارات بأرقامها في سجلات المعايير المناخية للمنظمة (NOAA/NCEI)، وشبكة المركز الوطني المنشورة في دراسة Branch وآخرين (2021) بأرقام بصيغة WMO.\n"
+                "- **الرصد الحي**: تقارير METAR للمطارات من aviationweather.gov كل 10 دقائق، وتقارير SYNOP من Ogimet عند توفرها. "
+                "تُعدّ القراءة حية إذا لم يمض عليها أكثر من 3.5 ساعات.\n"
+                "- **تقدير النموذج**: للمحطات التي لا يتوفر لها رصد حي تُعرض قيم النموذج العددي عند موقع المحطة نفسه، وتظهر باهتة على الخريطة.\n"
+                "- **خطأ النموذج**: قيمة النموذج الحالية ناقص الرصد في المحطة نفسها. الموجب يعني أن النموذج أدفأ من الواقع.\n"
+                "- **التوقع المصحَّح**: يُطرح خطأ النموذج الحالي من توقع الساعات القادمة ويتلاشى التصحيح خطياً خلال 12 ساعة.\n"
+                "- أسماء عربية لأربع محطات (العجيلي، دمسة، قصيورة، رأس مشعيرب) مكتوبة بالنقل الصوتي ويُستحسن التحقق منها.",
+                "- **Station list**: the 18 stations NCM publishes to the WMO WIS2 system every 3 hours, airport stations with their WMO numbers from WMO climate-normals records (NOAA/NCEI), "
+                "and the NCM network listed in Branch et al. (2021) with WMO-format numbers.\n"
+                "- **Live observations**: airport METAR from aviationweather.gov every 10 minutes, and SYNOP from Ogimet when available. A reading counts as live if under 3.5 hours old.\n"
+                "- **Model estimate**: where no live report exists, model values at the station's own position are shown, faded on the map.\n"
+                "- **Model error**: model value now minus the observation at the same station; positive means the model is warmer.\n"
+                "- **Corrected outlook**: the current error is removed from the next hours' forecast, fading linearly over 12 hours.",
+            ))
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_marine() -> Tuple[bool, Any]:

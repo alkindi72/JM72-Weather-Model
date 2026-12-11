@@ -1855,10 +1855,14 @@ with tab2:
             st.plotly_chart(animated_map(fdf, col, cscale, zrange, unit), use_container_width=True,
                             config={"displayModeBar": False, "scrollZoom": True})
         else:
-            slots = sorted(pd.Timestamp(t) for t in fdf["TS"].unique())
-            default = min(slots, key=lambda t: abs(pd.Timestamp(t) - now_ts))
-            chosen = st.select_slider(tr("الوقت", "Time"), options=slots, value=default,
-                                      format_func=lambda t: fc_time_label(pd.Timestamp(t)), key="fc_time")
+            slot_ts = sorted(pd.Timestamp(t) for t in fdf["TS"].unique())
+            slots = [t.strftime("%Y-%m-%dT%H:%M") for t in slot_ts]
+            default = min(zip(slots, slot_ts), key=lambda x: abs(x[1] - now_ts))[0]
+            if st.session_state.get("fc_time") not in slots:
+                st.session_state["fc_time"] = default  # stored time has expired
+            chosen_key = st.select_slider(tr("الوقت", "Time"), options=slots,
+                                          format_func=lambda k: fc_time_label(pd.Timestamp(k)), key="fc_time")
+            chosen = pd.Timestamp(chosen_key)
             frame = fdf[fdf["TS"] == chosen]
             mcol, pcol = st.columns([3, 1])
             with mcol:
@@ -3311,15 +3315,17 @@ with tab_dust:
 
         # --- map at a chosen time --------------------------------------------
         st.markdown(f"<div class='sec-mini'>{tr('خريطة الغبار', 'Dust map')}</div>", unsafe_allow_html=True)
-        times = sorted(t for t in grid["time"].unique() if pd.Timestamp(t).hour % 3 == 0)
+        stamps = sorted(pd.Timestamp(t) for t in grid["time"].unique() if pd.Timestamp(t).hour % 3 == 0)
+        times = [t.strftime("%Y-%m-%dT%H:%M") for t in stamps]
         if times:
             labels = {
-                t: (f"{bulletin.WEEKDAYS_AR[pd.Timestamp(t).weekday()]} {pd.Timestamp(t):%H:%M}" if lang == "ar"
-                    else f"{pd.Timestamp(t):%a %H:%M}")
-                for t in times
+                k: (f"{bulletin.WEEKDAYS_AR[t.weekday()]} {t:%H:%M}" if lang == "ar" else f"{t:%a %H:%M}")
+                for k, t in zip(times, stamps)
             }
-            chosen = st.select_slider(tr("الوقت", "Time"), options=times, format_func=lambda t: labels[t], key="dust_time")
-            snap = grid[grid["time"] == chosen].copy()
+            if st.session_state.get("dust_time") not in times:
+                st.session_state.pop("dust_time", None)  # stored time has expired
+            chosen = st.select_slider(tr("الوقت", "Time"), options=times, format_func=lambda k: labels.get(k, k), key="dust_time")
+            snap = grid[grid["time"] == pd.Timestamp(chosen)].copy()
             snap["lv"] = snap["dust"].map(lambda v: dustlib.level(v))
             fig = go.Figure()
             for lv in sorted(snap["lv"].unique()):

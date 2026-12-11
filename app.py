@@ -1376,9 +1376,13 @@ st.markdown(
     direction: {side} !important;
     text-align: {align} !important;
   }}
-  /* charts draw their own labels: an inherited rtl direction pushes axis text under the plot */
-  .js-plotly-plot, .js-plotly-plot *, .plot-container, .plot-container * {{
+  /* charts draw their own labels: an inherited rtl direction pushes axis text under the plot.
+     Plotly also measures labels in a hidden tester attached to <body>, so target every SVG text. */
+  svg text, svg tspan, .js-plotly-tester, .js-plotly-tester *,
+  .js-plotly-plot, .js-plotly-plot *, .plot-container, .plot-container *,
+  [data-testid="stPlotlyChart"], [data-testid="stPlotlyChart"] * {{
     direction: ltr !important;
+    unicode-bidi: normal !important;
     text-align: left !important;
   }}
 </style>

@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import re
 import hashlib
 
@@ -20,6 +21,7 @@ import streamlit as st
 
 import bulletin
 import dust as dustlib
+import forecast_ai
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -141,6 +143,47 @@ st.markdown(
   .dust-head .dust-adv { color: #475569 !important; font-size: 16px !important; }
   .lv-badge { display: inline-block; color: #fff !important; border-radius: 999px; padding: 3px 12px; font-weight: 800; font-size: 14px !important; white-space: nowrap; }
   .dust-matrix td { min-width: 92px; }
+  /* ---------- smart forecast centre ---------- */
+  .ai-card { background: linear-gradient(135deg, #0b1f33 0%, #123b52 55%, #3b2f12 120%); border: 1px solid rgba(212,175,55,.5); border-radius: 22px; padding: 18px 22px; margin: 6px 0 16px; box-shadow: 0 16px 36px rgba(8,20,32,.25); }
+  .ai-card * { color: #eaf4fb !important; }
+  .ai-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ai-tag { background: rgba(212,175,55,.18); border: 1px solid rgba(212,175,55,.6); border-radius: 999px; padding: 4px 14px; font-weight: 800; font-size: 15px !important; color: #f5d97a !important; }
+  .ai-conf { display: inline-block; border-radius: 999px; padding: 3px 12px; font-weight: 800; font-size: 13px !important; color: #fff !important; white-space: nowrap; }
+  .ai-head { font-size: 20px !important; font-weight: 700; line-height: 1.8; margin: 12px 0 6px; }
+  .ai-card ul { margin: 0; padding-inline-start: 1.3rem; }
+  .ai-card li { margin: 5px 0; line-height: 1.75; font-size: 16.5px !important; color: #cfe3ef !important; }
+  .fc-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 8px; }
+  .fc-day { background: #ffffff; border: 1px solid rgba(16,42,67,.12); border-radius: 18px; padding: 12px; text-align: center; box-shadow: 0 8px 20px rgba(16,42,67,.06); transition: transform .15s ease; }
+  .fc-day:hover { transform: translateY(-3px); }
+  .fc-name { font-weight: 800; font-size: 17px !important; color: #102a43 !important; }
+  .fc-date { color: #64748b !important; font-size: 13px !important; }
+  .fc-icon { font-size: 40px !important; line-height: 1.3; }
+  .fc-temp b { font-size: 24px !important; color: #b91c1c !important; margin: 0 6px; }
+  .fc-temp span { font-size: 18px !important; color: #1d4ed8 !important; margin: 0 6px; }
+  .fc-chip { display: inline-block; margin-top: 8px; border: 1px solid; border-radius: 999px; padding: 3px 10px; font-weight: 800; font-size: 14px !important; }
+  .fc-chip.calm { background: #ecfdf5; color: #047857 !important; border-color: #a7f3d0; }
+  .fc-conf { font-size: 12.5px !important; color: #64748b !important; margin-top: 4px; }
+  .fc-conf i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-inline-end: 5px; }
+  .fc-wind { font-size: 13.5px !important; color: #475569 !important; margin-top: 6px; }
+  .ev-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+  .ev-card { background: #ffffff; border: 1px solid #e2e8f0; border-inline-start: 6px solid; border-radius: 16px; padding: 12px 14px; box-shadow: 0 6px 16px rgba(16,42,67,.05); }
+  .ev-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ev-top b { font-size: 17px !important; color: #102a43 !important; }
+  .ev-rank { background: #102a43; color: #fff !important; border-radius: 50%; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px !important; font-weight: 800; }
+  .ev-peak { font-weight: 800; font-size: 18px !important; margin-inline-start: auto; }
+  .ev-card p { margin: 6px 0 0; line-height: 1.75; font-size: 15.5px !important; }
+  .ev-why { background: #f8fafc; border-radius: 10px; padding: 6px 10px; color: #334155 !important; }
+  .ev-meta { color: #64748b !important; font-size: 13px !important; margin-top: 6px; }
+  .side-panel { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 12px; box-shadow: 0 6px 16px rgba(16,42,67,.05); }
+  .rk-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 8px 0; font-size: 14.5px !important; }
+  .rk-row span { font-size: 14px !important; }
+  .rk-bar { grid-column: 1 / -1; background: #eef2f7; border-radius: 999px; height: 7px; overflow: hidden; }
+  .rk-bar i { display: block; height: 100%; background: linear-gradient(90deg, #0ea5e9, #102a43); border-radius: 999px; }
+  .rg-row { display: flex; justify-content: space-between; border-bottom: 1px dashed #e2e8f0; padding: 5px 0; font-size: 14.5px !important; }
+  div[role="radiogroup"][aria-orientation="horizontal"], div[data-testid="stRadio"] div[role="radiogroup"] { gap: 6px; flex-wrap: wrap; }
+  div[data-testid="stRadio"] label[data-baseweb="radio"] { background: #ffffff; border: 1px solid #d5dee8; border-radius: 999px; padding: 4px 14px 4px 10px; margin: 0; }
+  div[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) { background: #102a43; border-color: #102a43; }
+  div[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) p { color: #ffffff !important; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -302,6 +345,38 @@ SECTOR_EN = {
     "الظفرة": "Al Dhafra",
     "متفرقة": "Other",
 }
+# Arabic station names: from Meta_data34.csv, plus stations that file does not list
+STATION_AR_EXTRA = {
+    "Wadi Wurayah": "وادي الوريعة", "Al Bithnah": "البثنة", "Al Siji": "السيجي", "Wadi Al Bih": "وادي البيح",
+    "Masafi Valley": "وادي مسافي", "Jabal Hafeet": "جبل حفيت", "Jebel Hafeet": "جبل حفيت", "Al Ghail": "الغيل",
+    "Liwa Oasis": "واحة ليوا", "Qasr Al Sarab": "قصر السراب", "Baynunah": "بينونة", "Tarif": "طريف",
+    "Al Yahar": "اليحر", "Al Khaznah": "الخزنة", "Nahil": "ناهل", "Sweihan": "سويحان", "Shwaib": "شويب",
+    "Al Wagan": "الوقن", "Remah": "رماح", "Madam": "المدام", "Falaj Al Mualla": "فلج المعلا", "Shaam": "شعم",
+    "Digdaga": "دقداقة", "Liwa": "ليوا", "Ghayathi": "غياثي", "Sila": "السلع", "Jebel Ali": "جبل علي",
+    "Yas Island": "جزيرة ياس", "Al Bateen Executive Airport": "مطار البطين", "Al Maktoum Int'l Airport": "مطار آل مكتوم الدولي",
+}
+
+
+def _load_station_ar() -> Dict[str, str]:
+    norm = lambda v: re.sub(r"[^a-z]", "", v.lower().replace("jebel", "jabal").replace("int'l", "international"))
+    names: Dict[str, str] = {}
+    try:
+        meta = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "Meta_data34.csv"), encoding="utf-8-sig")
+        by_norm = {norm(str(e)): str(a).strip() for e, a in zip(meta["Full_Name_eng"], meta["Full_Name_ar"])}
+        names = {k: by_norm[norm(k)] for k in STATIONS if norm(k) in by_norm}
+    except Exception:
+        pass
+    names.update(STATION_AR_EXTRA)
+    return names
+
+
+STATION_AR = _load_station_ar()
+
+
+def station_label(name: str) -> str:
+    return STATION_AR.get(name, name) if lang == "ar" else name
+
+
 def sector_of(name: str) -> str:
     for sector, names in SECTOR_MAP.items():
         if name in names:
@@ -572,6 +647,7 @@ def compute_probs(hourly, api_times, name, coords, dt):
     temp = app = 35.0
     rh = 50.0
     cloud = wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = 0.0
+    cape = moisture = lapse = 0.0
     try:
         i = int(np.argmin([abs((t - dt).total_seconds()) for t in api_times]))
         temp = safe_num((hourly.get("temperature_2m") or [None])[i], 35)
@@ -705,7 +781,8 @@ def compute_probs(hourly, api_times, name, coords, dt):
         pass
     return {
         "storm": storm, "fog": fog, "alkous": alkous, "drizzle": drizzle, "shamal": shamal,
-        "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir
+        "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir,
+        "cape": cape, "moisture": moisture, "lapse": lapse,
     }
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -774,8 +851,19 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "AlKous Prob": round(avg("alkous")), "Drizzle Prob": round(drizzle_val),
                     "Shamal Index": round(avg("shamal")), "Temperature": round(avg("temp"), 1),
                     "Apparent Temp": round(avg("app"), 1), "Humidity": round(avg("rh")),
-                    "Wind": round(avg("wind"), 1), "Gust": round(avg("gust"), 1), "Wind Dir": round(avg("wind_dir")),
+                    "Wind": round(avg("wind"), 1), "Gust": round(avg("gust"), 1),
+                    # circular mean: averaging 350° and 10° must give 0°, not 180°
+                    "Wind Dir": round((math.degrees(math.atan2(
+                        sum(math.sin(math.radians(p["wind_dir"])) for p in probs),
+                        sum(math.cos(math.radians(p["wind_dir"])) for p in probs))) + 360) % 360),
                     "Agreement": agreement, "ModelsUsed": len(probs),
+                    # how far the three models disagree (0 = identical) — used for confidence
+                    "Storm Spread": round(max(p["storm"] for p in probs) - min(p["storm"] for p in probs)),
+                    "Rain Spread": round(max(p["drizzle"] for p in probs) - min(p["drizzle"] for p in probs)),
+                    "Fog Spread": round(max(p["fog"] for p in probs) - min(p["fog"] for p in probs)),
+                    "Dust Spread": round(max(p["shamal"] for p in probs) - min(p["shamal"] for p in probs)),
+                    "Temp Spread": round(max(p["temp"] for p in probs) - min(p["temp"] for p in probs), 1),
+                    "CAPE": round(avg("cape")), "Moisture": round(avg("moisture")), "Lapse": round(avg("lapse"), 1),
                 })
 
     return ok, live, pd.DataFrame(rows)
@@ -1460,7 +1548,7 @@ def windy_map(frame: pd.DataFrame, field: str, title: str, scale: str, zoom: flo
     if field == "Wind":
         work["اتجاه"] = work["Wind Dir"].map(lambda d: names[int((float(d) + 22.5) // 45) % 8])
         work["الرياح"] = work.apply(lambda r: f"{r['Wind']:.0f} كم/س · {r['اتجاه']}", axis=1)
-    colors = {"Rain": "Blues", "Storm Probability": "Hot", "Wind": "YlOrRd", "Shamal Index": "Oranges", "Fog Probability": "Blues", "Wave": "Teal", "Temperature": "Jet"}
+    colors = {"AlKous Prob": "Purples", "Rain": "Blues", "Storm Probability": "Hot", "Wind": "YlOrRd", "Shamal Index": "Oranges", "Fog Probability": "Blues", "Wave": "Teal", "Temperature": "Jet"}
     if field == "Temperature":
         work["الحرارة"] = work["Temperature"].map(lambda v: f"{v:.0f} °C")
     hover = {"Wave": ["الارتفاع"], "Wind": ["الرياح"], "Temperature": ["الحرارة"]}
@@ -1502,74 +1590,267 @@ def windy_map(frame: pd.DataFrame, field: str, title: str, scale: str, zoom: flo
     return fig
 
 
-with tab2:
-    if not df.empty:
-        daily = df.groupby("DateOnly")[["Storm Probability", "Fog Probability", "Shamal Index", "Drizzle Prob", "AlKous Prob"]].max().reset_index()
-        order = {name: i for i, name in enumerate(dates)}
-        daily["ord"] = daily["DateOnly"].map(lambda v: order.get(v, 99))
-        daily = daily.sort_values("ord")
-        daily["day"] = daily["DateOnly"].map(lambda v: f"{DAYS_AR.get(v.split()[0], v.split()[0])} {v.split()[-1]}" if lang == "ar" else v)
-        names = {
-            "Storm Probability": tr("أمطار رعدية", "Thunderstorm rain"),
-            "Fog Probability": tr("ضباب", "Fog"),
-            "Shamal Index": tr("شمال وغبار", "Shamal dust"),
-            "Drizzle Prob": tr("رذاذ", "Drizzle"),
-            "AlKous Prob": tr("سحب الكوس", "Al-Kous cloud"),
-        }
-        colors = ["#f87171", "#93c5fd", "#fbbf24", "#38bdf8", "#c4b5fd"]
-        fig = go.Figure()
-        for col, color in zip(names, colors):
-            fig.add_trace(go.Bar(x=daily["day"], y=daily[col], name=names[col], marker_color=color))
-        fig.update_layout(
-            title=tr("ذروة كل خطر خلال 5 أيام", "Peak hazard over 5 days"),
-            barmode="group",
-            height=380,
-            paper_bgcolor="#f8fafc",
-            plot_bgcolor="#ffffff",
-            font=dict(size=16, color="#111827"),
-            legend=dict(orientation="h", y=-0.22, x=0, font=dict(size=15, color="#111827")),
-            margin=dict(l=8, r=8, t=50, b=70),
-            yaxis=dict(title=tr("الاحتمال %", "Probability %"), range=[0, 100], gridcolor="#e5e7eb"),
-            xaxis=dict(title="", categoryorder="array", categoryarray=daily["day"].tolist()),
+FC_LAYERS = [
+    # key, ar, en, column, windy scale, plotly colorscale, range, unit
+    ("storm", "العواصف الرعدية", "Thunderstorms", "Storm Probability", "Storm Probability", "YlOrRd", (0, 100), "%"),
+    ("rain", "الأمطار", "Rain", "Drizzle Prob", "Rain", "Blues", (0, 100), "%"),
+    ("fog", "الضباب", "Fog", "Fog Probability", "Fog Probability", "Greys", (0, 100), "%"),
+    ("dust", "الغبار", "Dust", "Shamal Index", "Shamal Index", "Oranges", (0, 100), "%"),
+    ("kous", "سحب الكوس", "Al-Kous", "AlKous Prob", "AlKous Prob", "Purples", (0, 100), "%"),
+    ("temp", "الحرارة", "Temperature", "Temperature", "Temperature", "RdYlBu_r", None, "°"),
+    ("wind", "الرياح", "Wind", "Wind", "Wind", "Viridis", (0, 60), " km/h"),
+    ("sea", "البحر", "Sea", "Sea", "Sea", "Teal", None, " m"),
+]
+
+
+def rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
+
+
+def fc_time_label(ts: pd.Timestamp) -> str:
+    if lang == "ar":
+        return f"{bulletin.WEEKDAYS_AR[ts.weekday()]} {ts.day} · {ts:%H:00}"
+    return f"{ts:%a %d · %H:00}"
+
+
+def animated_map(frame: pd.DataFrame, col: str, colorscale: str, zrange, unit: str) -> go.Figure:
+    """Client-side animation over five days (every 3 hours) — no page reloads."""
+    steps = sorted(pd.Timestamp(t) for t in frame["TS"].unique() if pd.Timestamp(t).hour % 3 == 0)
+    lo, hi = zrange if zrange else (float(frame[col].min()), float(frame[col].max()))
+
+    def trace(t):
+        part = frame[frame["TS"] == t]
+        return go.Scattermapbox(
+            lat=part["Latitude"], lon=part["Longitude"], mode="markers+text",
+            marker=dict(size=(part[col].clip(lo, hi) - lo) / max(hi - lo, 1) * 22 + 12, color=part[col],
+                        colorscale=colorscale, cmin=lo, cmax=hi, opacity=0.88,
+                        colorbar=dict(title=unit.strip() or "%", thickness=12, len=0.6)),
+            text=part[col].map(lambda v: f"{v:.0f}"), textposition="top center",
+            textfont=dict(size=11, color="#0f172a"),
+            customdata=part[["Station"]].values, hovertemplate="<b>%{customdata[0]}</b><br>%{text}" + unit + "<extra></extra>",
         )
-        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-    layers = {
-        tr("الأمطار", "Rain"): ("Drizzle Prob", "Rain"),
-        tr("العواصف الرعدية", "Thunderstorms"): ("Storm Probability", "Storm Probability"),
-        tr("الرياح", "Wind"): ("Wind", "Wind"),
-        tr("الحرارة", "Temperature"): ("Temperature", "Temperature"),
-        tr("الغبار", "Dust"): ("Shamal Index", "Shamal Index"),
-        tr("الضباب", "Fog"): ("Fog Probability", "Fog Probability"),
-        tr("البحر", "Sea"): ("Sea", "Sea"),
-        tr("الرادار", "Radar"): ("Radar", "Radar"),
-        tr("القمر الصناعي", "Satellite"): ("Satellite", "Satellite"),
-    }
-    stage, menu = st.columns([5, 1])
-    with menu:
-        st.markdown("<div style='background:#f8fafc;border:1px solid #e5e7eb;border-radius:16px;padding:10px'>", unsafe_allow_html=True)
-        layer_name = st.radio(tr("الطبقات", "Layers"), list(layers), label_visibility="collapsed")
-        st.markdown("</div>", unsafe_allow_html=True)
-    field, scale = layers[layer_name]
-    if "forecast_day" not in st.session_state:
-        st.session_state.forecast_day = dates[0] if dates else ""
-    if "forecast_time" not in st.session_state:
-        st.session_state.forecast_time = timeline_str[0] if timeline_str else ""
-    with stage:
+
+    fig = go.Figure(data=[trace(steps[0])], frames=[go.Frame(data=[trace(t)], name=str(i)) for i, t in enumerate(steps)])
+    fig.update_layout(
+        mapbox_style="carto-positron", mapbox_center=dict(lat=24.4, lon=54.6), mapbox_zoom=6.0,
+        height=600, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
+        updatemenus=[dict(
+            type="buttons", direction="left", x=0.01, y=0.06, xanchor="left", bgcolor="#102a43",
+            font=dict(color="#ffffff"),
+            buttons=[
+                dict(label=tr("▶ تشغيل", "▶ Play"), method="animate",
+                     args=[None, dict(frame=dict(duration=650, redraw=True), fromcurrent=True, transition=dict(duration=0))]),
+                dict(label=tr("⏸ إيقاف", "⏸ Pause"), method="animate",
+                     args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")]),
+            ],
+        )],
+        sliders=[dict(
+            active=0, x=0.2, len=0.78, y=0.07, pad=dict(t=0, b=0), bgcolor="#e2e8f0",
+            currentvalue=dict(prefix="", font=dict(size=15, color="#102a43")),
+            steps=[dict(label=fc_time_label(pd.Timestamp(t)), method="animate",
+                        args=[[str(i)], dict(mode="immediate", frame=dict(duration=0, redraw=True))])
+                   for i, t in enumerate(steps)],
+        )],
+    )
+    return fig
+
+
+with tab2:
+    st.markdown(
+        f"<div class='sec-title'><span>🧠</span>{tr('مركز التنبؤ الذكي', 'Smart forecast centre')}</div>"
+        f"<div class='sec-sub'>{tr('تحليل آلي لنماذج ECMWF وGFS وICON: الأحداث الجوية مرتبة حسب الأهمية، ودرجة الثقة من اتفاق النماذج، وسبب كل حدث.', 'Automated analysis of ECMWF, GFS and ICON: weather events ranked by importance, confidence from model agreement, and the reason behind each event.')}</div>",
+        unsafe_allow_html=True,
+    )
+    if df.empty:
+        st.warning(tr("لا تتوفر بيانات النماذج الآن.", "Model data is not available right now."))
+    else:
+        ts_of = dict(zip(timeline_str, timeline))
+        fdf = df.assign(TS=pd.to_datetime(df["Time"].map(ts_of)))
+        fdf = fdf.dropna(subset=["TS"])
+        fdf["Station"] = fdf["Station"].map(station_label)
+        now_ts = pd.Timestamp(uae_now).floor("h")
+        ai = forecast_ai.brief(fdf, now_ts, lang)
+
+        # ---------------- AI brief ----------------
+        bullets = "".join(f"<li>{b}</li>" for b in ai["bullets"])
+        conf_color = forecast_ai.CONF_COLOR[ai["conf_level"]]
         st.markdown(
-            "<div style='display:flex;justify-content:center;margin-bottom:6px'>"
-            "<div style='background:#fff;color:#0f766e;border:1px solid #0f766e;border-radius:999px;padding:6px 16px;font-weight:700'>71WM</div></div>",
+            f"""<div class='ai-card' dir='{side}'>
+  <div class='ai-top'><span class='ai-tag'>✨ {tr('قراءة 71wm الذكية', '71wm smart read')}</span>
+  <span class='ai-conf' style='background:{conf_color}'>{tr('الثقة', 'Confidence')}: {ai['conf_label']}</span></div>
+  <p class='ai-head'>{ai['headline']}</p>
+  <ul>{bullets}</ul>
+</div>""",
             unsafe_allow_html=True,
         )
-        if field in ("Radar", "Satellite"):
-            if field == "Satellite":
-                st.caption(tr("صورة أقمار حية (بدون شريط أيام)", "Live satellite (no day timeline)"))
-                # Force better satellite source
-                sat_url = "https://tilecache.rainviewer.com/v2/satellite/0/256/{z}/{x}/{y}/0/0_0.png"
-                if st.button(tr("تحسين بالذكاء الاصطناعي", "Enhance with AI"), key="ai_sat"):
-                    st.session_state.ai_sat_enhanced = True
-                    st.rerun()
+
+        # ---------------- day cards ----------------
+        cards_html = ""
+        for c in forecast_ai.day_cards(fdf, ai["events"])[:5]:
+            d = c["day"]
+            name = (bulletin.WEEKDAYS_AR[d.weekday()] if lang == "ar" else d.strftime("%A"))
+            if c["top"]:
+                h, pk, spread = c["top"]
+                lv, lbl = forecast_ai.confidence(spread, lang)
+                icon = h.icon
+                chip = (f"<div class='fc-chip' style='background:{h.color}1a;color:{h.color};border-color:{h.color}55'>"
+                        f"{h.icon} {forecast_ai.hz_name(h, lang)} {pk:.0f}%</div>"
+                        f"<div class='fc-conf'><i style='background:{forecast_ai.CONF_COLOR[lv]}'></i>{tr('ثقة', 'Confidence')} {lbl}</div>")
+            else:
+                icon = "☀️" if c["tmax"] >= 30 else "🌤️"
+                chip = f"<div class='fc-chip calm'>{tr('مستقر', 'Settled')}</div>"
+            wind_dir = ((bulletin.DIR_AR if lang == "ar" else bulletin.DIR_EN)[c["dir"]] if c["dir"] is not None
+                        else tr("متغيرة", "variable"))
+            cards_html += (
+                f"<div class='fc-day'><div class='fc-name'>{name}</div><div class='fc-date'>{d.day}/{d.month}</div>"
+                f"<div class='fc-icon'>{icon}</div>"
+                f"<div class='fc-temp'><b>{c['tmax']:.0f}°</b><span>{c['tmin']:.0f}°</span></div>"
+                f"{chip}<div class='fc-wind'>🧭 {wind_dir} · {c['gust']:.0f} {tr('كم/س', 'km/h')}</div></div>"
+            )
+        st.markdown(f"<div class='fc-days' dir='{side}'>{cards_html}</div>", unsafe_allow_html=True)
+
+        # ---------------- events ----------------
+        events = ai["events"][:6]
+        if events:
+            st.markdown(f"<div class='sec-mini'>{tr('الأحداث الجوية حسب الأهمية', 'Weather events by importance')}</div>", unsafe_allow_html=True)
+            ev_html = ""
+            for rank, e in enumerate(events, 1):
+                lv, lbl = forecast_ai.confidence(e.spread, lang)
+                ev_html += (
+                    f"<div class='ev-card' style='border-inline-start-color:{e.hazard.color}'>"
+                    f"<div class='ev-top'><span class='ev-rank'>{rank}</span><b>{e.hazard.icon} {forecast_ai.hz_name(e.hazard, lang)}</b>"
+                    f"<span class='ev-peak' style='color:{e.hazard.color}'>{e.peak:.0f}%</span>"
+                    f"<span class='ai-conf' style='background:{forecast_ai.CONF_COLOR[lv]}'>{lbl}</span></div>"
+                    f"<p>{forecast_ai.event_sentence(e, now_ts, lang)}</p>"
+                    f"<p class='ev-why'>🔎 <b>{tr('السبب', 'Why')}:</b> {forecast_ai.reason(e, lang)}</p>"
+                    f"<div class='ev-meta'>{tr('المدة', 'Duration')} {e.hours} {tr('ساعة', 'h')} · "
+                    f"{tr('الانتشار', 'Extent')} {e.extent * 100:.0f}% {tr('من المحطات', 'of stations')}"
+                    + (f" · {tr('اختلاف النماذج', 'Model spread')} {e.spread:.0f}" if e.spread is not None else "")
+                    + "</div></div>"
+                )
+            st.markdown(f"<div class='ev-grid' dir='{side}'>{ev_html}</div>", unsafe_allow_html=True)
+
+            gantt = go.Figure()
+            for e in reversed(events):
+                gantt.add_trace(go.Bar(
+                    y=[forecast_ai.hz_name(e.hazard, lang)], x=[(e.end - e.start + pd.Timedelta(hours=1)).total_seconds() * 1000],
+                    base=[e.start], orientation="h", marker=dict(color=e.hazard.color, opacity=0.35 + e.peak / 200),
+                    text=f"{e.peak:.0f}%", textposition="inside", insidetextanchor="middle", showlegend=False,
+                    hovertemplate=f"{forecast_ai.event_sentence(e, now_ts, lang)}<extra></extra>",
+                ))
+            gantt.add_vline(x=now_ts, line_dash="dot", line_color="#334155")
+            gantt.update_layout(
+                barmode="overlay", height=90 + 46 * len({e.hazard.key for e in events}),
+                margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                xaxis=dict(type="date", gridcolor="#eef2f7", range=[fdf["TS"].min(), fdf["TS"].max()]),
+                yaxis=dict(automargin=True), font=dict(size=14),
+            )
+            st.plotly_chart(gantt, use_container_width=True, config={"displayModeBar": False})
+
+        # ---------------- interactive map ----------------
+        st.markdown(f"<div class='sec-mini'>{tr('الخريطة التفاعلية', 'Interactive map')}</div>", unsafe_allow_html=True)
+        layer_labels = [tr(ar_name, en_name) for _, ar_name, en_name, *_ in FC_LAYERS]
+        c1, c2 = st.columns([4, 1])
+        with c1:
+            pick = st.radio(tr("الطبقة", "Layer"), layer_labels, horizontal=True, key="fc_layer", label_visibility="collapsed")
+        layer = FC_LAYERS[layer_labels.index(pick)]
+        key, ar_name, en_name, col, scale, cscale, zrange, unit = layer
+        with c2:
+            animate = st.toggle(tr("▶ عرض متحرك", "▶ Animate"), key="fc_anim", disabled=(key == "sea"))
+
+        if animate and key != "sea":
+            st.plotly_chart(animated_map(fdf, col, cscale, zrange, unit), use_container_width=True,
+                            config={"displayModeBar": False, "scrollZoom": True})
+        else:
+            slots = sorted(pd.Timestamp(t) for t in fdf["TS"].unique())
+            default = min(slots, key=lambda t: abs(pd.Timestamp(t) - now_ts))
+            chosen = st.select_slider(tr("الوقت", "Time"), options=slots, value=default,
+                                      format_func=lambda t: fc_time_label(pd.Timestamp(t)), key="fc_time")
+            frame = fdf[fdf["TS"] == chosen]
+            mcol, pcol = st.columns([3, 1])
+            with mcol:
+                title = f"{tr(ar_name, en_name)} · {fc_time_label(pd.Timestamp(chosen))}"
+                st.plotly_chart(windy_map(frame, col, title, scale, 6.2), use_container_width=True,
+                                key=f"fc_map_{key}_{chosen}", config={"displayModeBar": False, "scrollZoom": True})
+            with pcol:
+                if key != "sea" and not frame.empty:
+                    top = frame.nlargest(6, col)
+                    hi = max(float(top[col].max()), 1.0)
+                    bars = "".join(
+                        f"<div class='rk-row'><span>{r['Station']}</span><b>{r[col]:.0f}{unit.strip() if unit != ' km/h' else ''}</b>"
+                        f"<div class='rk-bar'><i style='width:{max(4, r[col] / hi * 100):.0f}%'></i></div></div>"
+                        for _, r in top.iterrows()
+                    )
+                    by_region = frame.groupby("Region")[col].max().reindex([k for k in bulletin.ORDER if k in set(frame["Region"])])
+                    regions = "".join(
+                        f"<div class='rg-row'><span>{bulletin.REGION_AR[k] if lang == 'ar' else bulletin.REGION_EN[k]}</span><b>{v:.0f}</b></div>"
+                        for k, v in by_region.items()
+                    )
+                    st.markdown(
+                        f"<div class='side-panel' dir='{side}'><div class='bl-label'>{tr('الأعلى في هذا الوقت', 'Highest at this time')}</div>{bars}"
+                        f"<div class='bl-label' style='margin-top:12px'>{tr('حسب المنطقة', 'By region')}</div>{regions}</div>",
+                        unsafe_allow_html=True,
+                    )
+
+        # ---------------- region × time matrix ----------------
+        if key != "sea":
+            matrix = forecast_ai.region_time_matrix(fdf, col, 3)
+            if not matrix.empty:
+                st.markdown(f"<div class='sec-mini'>{tr('خريطة زمنية للمناطق', 'Region-by-time view')} · {tr(ar_name, en_name)}</div>", unsafe_allow_html=True)
+                heat = go.Figure(go.Heatmap(
+                    z=matrix.values, x=list(matrix.columns),
+                    y=[bulletin.REGION_AR[k] if lang == "ar" else bulletin.REGION_EN[k] for k in matrix.index],
+                    colorscale=cscale, zmin=zrange[0] if zrange else None, zmax=zrange[1] if zrange else None,
+                    xgap=2, ygap=3, colorbar=dict(thickness=12, title=unit.strip() or "%"),
+                    hovertemplate="%{y}<br>%{x|%a %H:00}<br>%{z:.0f}" + unit + "<extra></extra>",
+                ))
+                for d in pd.date_range(fdf["TS"].min().normalize() + pd.Timedelta(days=1), fdf["TS"].max(), freq="D"):
+                    heat.add_vline(x=d, line_color="#102a43", line_width=1.5)
+                heat.add_vline(x=now_ts, line_dash="dot", line_color="#dc2626")
+                heat.update_layout(
+                    height=330, margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)",
+                    xaxis=dict(type="date", tickformat="%a\n%H:00"), yaxis=dict(autorange="reversed", automargin=True),
+                    font=dict(size=14),
+                )
+                st.plotly_chart(heat, use_container_width=True, config={"displayModeBar": False})
+
+        # ---------------- station meteogram ----------------
+        st.markdown(f"<div class='sec-mini'>{tr('تنبؤ محطة بعينها', 'Single-station forecast')}</div>", unsafe_allow_html=True)
+        station_names = sorted(fdf["Station"].unique())
+        default_station = station_label("Dubai Int'l Airport")
+        default_station = default_station if default_station in station_names else station_names[0]
+        station = st.selectbox(tr("المحطة", "Station"), station_names, index=station_names.index(default_station), key="fc_station")
+        srows = fdf[fdf["Station"] == station].sort_values("TS")
+        st.markdown(f"<div class='bl-box' dir='{side}'><p>✨ {forecast_ai.station_brief(srows, station, now_ts, lang)}</p></div>", unsafe_allow_html=True)
+        mg = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=[0.38, 0.27, 0.35])
+        mg.add_trace(go.Scatter(x=srows["TS"], y=srows["Temperature"], name=tr("الحرارة", "Temperature"),
+                                line=dict(color="#dc2626", width=2.6)), row=1, col=1)
+        mg.add_trace(go.Scatter(x=srows["TS"], y=srows["Apparent Temp"], name=tr("المحسوسة", "Feels like"),
+                                line=dict(color="#f59e0b", width=1.6, dash="dot")), row=1, col=1)
+        mg.add_trace(go.Bar(x=srows["TS"], y=srows["Wind"], name=tr("الرياح", "Wind"), marker_color="#38bdf8", opacity=0.75), row=2, col=1)
+        mg.add_trace(go.Scatter(x=srows["TS"], y=srows["Gust"], name=tr("الهبات", "Gusts"), mode="lines",
+                                line=dict(color="#0369a1", width=1.6)), row=2, col=1)
+        for h in forecast_ai.HAZARDS:
+            if h.col in srows and srows[h.col].max() > 0:
+                mg.add_trace(go.Scatter(x=srows["TS"], y=srows[h.col], name=forecast_ai.hz_name(h, lang),
+                                        line=dict(color=h.color, width=2), fill="tozeroy", fillcolor=rgba(h.color, 0.08)), row=3, col=1)
+        for r in (1, 2, 3):
+            mg.add_vline(x=now_ts, line_dash="dot", line_color="#334155", row=r, col=1)
+        mg.update_yaxes(title_text="°C", row=1, col=1, gridcolor="#eef2f7")
+        mg.update_yaxes(title_text=tr("كم/س", "km/h"), row=2, col=1, gridcolor="#eef2f7")
+        mg.update_yaxes(title_text="%", range=[0, 100], row=3, col=1, gridcolor="#eef2f7")
+        mg.update_layout(height=620, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                         hovermode="x unified", legend=dict(orientation="h", y=-0.08), font=dict(size=13))
+        st.plotly_chart(mg, use_container_width=True, config={"displayModeBar": False})
+
+        # ---------------- live radar / satellite ----------------
+        with st.expander(tr("📡 الرادار والأقمار الصناعية الحية", "📡 Live radar and satellite")):
+            live_pick = st.radio(tr("المصدر", "Source"), [tr("الرادار", "Radar"), tr("القمر الصناعي", "Satellite")],
+                                 horizontal=True, key="fc_live")
+            live_field = "Radar" if live_pick == tr("الرادار", "Radar") else "Satellite"
             radar_url = ""
-            if field == "Radar":
+            if live_field == "Radar":
                 try:
                     info = requests.get("https://api.rainviewer.com/public/weather-maps.json", timeout=15).json()
                     past = info.get("radar", {}).get("past") or []
@@ -1577,50 +1858,21 @@ with tab2:
                         radar_url = f"{info['host']}{past[-1]['path']}/256/{{z}}/{{x}}/{{y}}/2/1_1.png"
                 except Exception as exc:
                     st.caption(tr(f"الرادار غير متاح مؤقتاً: {exc}", f"Radar temporarily unavailable: {exc}"))
-            components.html(layer_map(field, radar_url), height=660)
-        else:
-            day_slots = [slot for slot in timeline_str if slot.startswith(st.session_state.forecast_day)] or timeline_str
-            chosen_hour = st.session_state.get("forecast_hour") or (day_slots[0].split(" - ")[-1] if day_slots else "00:00")
-            nearest = min(day_slots, key=lambda slot: abs(int(slot.split(" - ")[-1][:2]) - int(chosen_hour[:2])))
-            st.session_state.forecast_time = nearest
-            frame = df[df["Time"] == nearest] if not df.empty else pd.DataFrame()
-            shown = f"{st.session_state.forecast_day} - {chosen_hour}"
-            frame = df[df["Time"] == shown] if not df.empty else pd.DataFrame()
-            if frame.empty:
-                frame = df[df["Time"] == nearest] if not df.empty else pd.DataFrame()
-            peak = 0 if frame.empty or field not in frame.columns else safe_max(frame[field])
-            st.plotly_chart(
-                windy_map(frame, field, f"{layer_name} · {shown} · {peak:.0f}", scale, 6.2),
-                use_container_width=True,
-                key=f"map_{field}_{shown}",
-                config={"displayModeBar": False, "scrollZoom": True},
-            )
-    show_timeline = field not in ("Radar", "Satellite")
-    if show_timeline:
-        st.markdown(tr("#### شريط الأيام والوقت", "#### Day and time strip"))
-    day_cols = st.columns(min(7, max(1, len(dates[:7]))))
-    for col, date in zip(day_cols, dates[:7]):
-        day = df[df["DateOnly"] == date] if not df.empty else pd.DataFrame()
-        icon = "🌫️" if not day.empty and safe_max(day["Fog Probability"]) >= 50 else ("⛈️" if not day.empty and safe_max(day["Storm Probability"]) >= 45 else ("💨" if not day.empty and safe_max(day["Shamal Index"]) >= 45 else "🌤️"))
-        mark = "● " if date == st.session_state.forecast_day else ""
-        shown_day = date if lang == "en" else f"{DAYS_AR.get(date.split()[0], date.split()[0])} {date.split()[-1]}"
-        if col.button(f"{mark}{icon} {shown_day}", key=f"day_{date}", use_container_width=True):
-            st.session_state.forecast_day = date
-            slots = [slot for slot in timeline_str if slot.startswith(date)]
-            st.session_state.forecast_time = slots[0] if slots else st.session_state.forecast_time
-            st.rerun()
-    hours = [f"{hour:02d}:00" for hour in range(24)]
-    for row in (hours[:12], hours[12:]):
-        time_cols = st.columns(12)
-        for col, hour in zip(time_cols, row):
-            match = next((slot for slot in timeline_str if slot.startswith(st.session_state.forecast_day) and slot.endswith(hour)), None)
-            chosen = st.session_state.get("forecast_hour") == hour
-            mark = "● " if chosen else ""
-            if col.button(f"{mark}{hour}", key=f"time_{st.session_state.forecast_day}_{hour}", use_container_width=True):
-                st.session_state.forecast_hour = hour
-                if match:
-                    st.session_state.forecast_time = match
-                st.rerun()
+            components.html(layer_map(live_field, radar_url), height=560)
+
+        with st.expander(tr("كيف يعمل التحليل الذكي؟", "How does the smart analysis work?")):
+            st.markdown(tr(
+                "- **الأحداث**: كل فترة تتجاوز فيها ظاهرة عتبتها في أي محطة تُعدّ حدثاً، وتُرتَّب الأحداث بدرجة تجمع شدة الذروة (55٪) والانتشار بين المحطات (25٪) والمدة (20٪).\n"
+                "- **الثقة**: من متوسط الفرق بين أعلى وأدنى قيمة في النماذج الثلاثة وقت الحدث: حتى 15 نقطة عالية، وحتى 35 متوسطة، وأكثر من ذلك منخفضة.\n"
+                "- **السبب**: يُستخرج من العوامل الفيزيائية في النماذج: طاقة عدم الاستقرار CAPE ورطوبة الطبقات للعواصف، والرطوبة السطحية وسرعة الرياح للضباب، واتجاه الرياح وهباتها للغبار.\n"
+                "- **أفضل فترة للأنشطة**: ساعات النهار المتصلة (6 ساعات فأكثر) التي تبقى فيها كل الظواهر دون 25٪ والهبات دون 30 كم/س.\n\n"
+                "هذا تحليل آلي للمخرجات العددية وليس توقعاً رسمياً.",
+                "- **Events**: any period when a hazard passes its threshold at any station; ranked by peak (55%), spread across stations (25%) and duration (20%).\n"
+                "- **Confidence**: from the mean gap between the highest and lowest of the three models during the event: up to 15 points high, up to 35 medium, above that low.\n"
+                "- **Why**: taken from the physical drivers in the models — CAPE and mid-level humidity for storms, surface humidity and wind for fog, wind direction and gusts for dust.\n"
+                "- **Best window**: continuous daytime hours (6+) with every hazard under 25% and gusts under 30 km/h.\n\n"
+                "This is an automated analysis of model output, not an official forecast.",
+            ))
 
 AIRPORTS = {
     "OMAA": "مطار زايد الدولي",

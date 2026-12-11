@@ -23,6 +23,7 @@ import bulletin
 import dust as dustlib
 import forecast_ai
 import stations_ai
+import climate_ai
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -144,6 +145,52 @@ st.markdown(
   .dust-head .dust-adv { color: #475569 !important; font-size: 16px !important; }
   .lv-badge { display: inline-block; color: #fff !important; border-radius: 999px; padding: 3px 12px; font-weight: 800; font-size: 14px !important; white-space: nowrap; }
   .dust-matrix td { min-width: 92px; }
+  /* ---------- ocean & climate observatory ---------- */
+  .enso-hero { position: relative; overflow: hidden; border-radius: 26px; padding: 22px 24px 70px; margin: 6px 0 16px;
+    background: radial-gradient(800px 300px at 15% 0%, rgba(56,189,248,.25), transparent 60%), linear-gradient(160deg, #020617 0%, #0b2545 45%, #13315c 100%);
+    box-shadow: 0 22px 50px rgba(2,6,23,.45); border: 1px solid rgba(148,163,184,.25); }
+  .enso-hero * { color: #e2e8f0; }
+  .enso-hero .waves { position: absolute; left: 0; bottom: 0; width: 200%; height: 90px; animation: drift 14s linear infinite; }
+  .enso-hero .w1 { fill: rgba(56,189,248,.18); }
+  .enso-hero .w2 { fill: rgba(212,175,55,.12); animation: drift 9s linear infinite reverse; }
+  @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  .hero-grid { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 18px; align-items: center; }
+  @media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; } }
+  .hero-left { text-align: center; }
+  .hero-kicker { font-size: 15px !important; letter-spacing: .5px; color: #93c5fd !important; }
+  .hero-phase { font-size: 52px !important; font-weight: 800; line-height: 1.15; animation: glow 3s ease-in-out infinite; }
+  @keyframes glow { 50% { filter: brightness(1.25); } }
+  .hero-strength { font-size: 20px !important; color: #fbbf24 !important; font-weight: 700; min-height: 26px; }
+  .gauge { width: 100%; max-width: 320px; }
+  .gauge .needle { transform-origin: 150px 150px; transform: rotate(var(--angle)); animation: swing 1.8s cubic-bezier(.2,1.4,.4,1) both; }
+  @keyframes swing { from { transform: rotate(-90deg); } to { transform: rotate(var(--angle)); } }
+  .hero-orbs { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .orb { background: rgba(15,23,42,.55); border: 1px solid rgba(148,163,184,.3); border-radius: 20px; padding: 14px; text-align: center;
+    backdrop-filter: blur(6px); box-shadow: inset 0 0 30px rgba(56,189,248,.08); transition: transform .2s ease; }
+  .orb:hover { transform: translateY(-4px); }
+  .orb-t { font-size: 14px !important; color: #94a3b8 !important; }
+  .orb-v { font-size: 34px !important; font-weight: 800; margin: 4px 0; }
+  .orb-s { font-size: 14px !important; color: #cbd5e1 !important; }
+  .prob-wrap { display: flex; gap: 10px; justify-content: center; margin: 4px 0; flex-wrap: wrap; }
+  .prob-col { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .prob-bar { width: 38px; height: 110px; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; background: #f1f5f9; }
+  .prob-bar i { display: block; width: 100%; }
+  .prob-col b { font-size: 14px !important; color: #b91c1c !important; }
+  .prob-col span { font-size: 12px !important; color: #64748b !important; }
+  .prob-legend { text-align: center; font-size: 14px !important; margin-bottom: 6px; }
+  .mx-grid { display: grid; grid-template-columns: 110px repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+  .mx-h { font-weight: 800; font-size: 14px !important; color: #102a43 !important; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .mx-c { border-radius: 14px; padding: 10px; text-align: center; border: 1px solid #e2e8f0; display: flex; flex-direction: column; gap: 2px; }
+  .mx-c span { font-size: 22px !important; font-weight: 800; }
+  .mx-c small { font-size: 12.5px !important; color: #64748b !important; }
+  .mx-c em { font-style: normal; font-size: 12.5px !important; font-weight: 800; color: #b45309 !important; }
+  .mx-now { outline: 3px solid #d4af37; box-shadow: 0 0 0 6px rgba(212,175,55,.18); }
+  .cy-list { display: flex; flex-direction: column; gap: 8px; max-height: 430px; overflow-y: auto; padding-inline-end: 4px; }
+  .cy-card { background: #ffffff; border: 1px solid #e2e8f0; border-inline-start: 5px solid #7c3aed; border-radius: 14px; padding: 10px 12px; }
+  .cy-top { display: flex; justify-content: space-between; }
+  .cy-top span { color: #64748b !important; font-size: 13px !important; }
+  .cy-card p { margin: 4px 0; font-size: 14.5px !important; line-height: 1.6; }
+  .cy-tags span { display: inline-block; color: #fff !important; border-radius: 999px; padding: 2px 10px; font-size: 12.5px !important; font-weight: 700; margin-inline-end: 6px; }
   /* ---------- smart observation centre ---------- */
   .src-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
   .src-chip { display: inline-block; background: #ffffff; border: 1px solid #d5dee8; border-radius: 999px; padding: 4px 12px; font-size: 14px !important; font-weight: 700; color: #102a43 !important; }
@@ -2478,74 +2525,558 @@ def fetch_uae_drivers() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+OISST = "ncdcOisst21NrtAgg_LonPM180"
+SEA_BOXES = {
+    # key: (lat range, lon range, stride)
+    "gulf": ((24.5, 27.5), (51.0, 56.0), 4),
+    "oman": ((23.5, 25.5), (56.75, 59.5), 4),
+    "arabian": ((12.0, 22.0), (58.0, 70.0), 8),
+    "iod_w": ((-10.0, 10.0), (50.0, 70.0), 16),
+    "iod_e": ((-10.0, 0.0), (90.0, 110.0), 16),
+}
+ERA5_POINTS = {"Abu Dhabi": (24.45, 54.38), "Dubai": (25.20, 55.27), "Al Ain": (24.21, 55.74),
+               "Masafi": (25.32, 56.16), "Fujairah": (25.12, 56.33), "Madinat Zayed": (23.68, 53.70)}
+
+
+def _get_text(url: str, timeout: int = 30) -> Tuple[bool, str]:
+    try:
+        r = requests.get(url, timeout=timeout, headers={"User-Agent": "71wm-weather/1.0"})
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        return True, r.text
+    except Exception as exc:
+        return False, str(exc)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def fetch_enso_index(kind: str) -> Tuple[bool, Any]:
+    url = {"roni": "https://www.cpc.ncep.noaa.gov/data/indices/RONI.ascii.txt",
+           "oni": "https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt"}[kind]
+    ok, text = _get_text(url)
+    if not ok:
+        return False, text
+    df = climate_ai.parse_seasonal_index(text)
+    return (True, df) if not df.empty else (False, "empty")
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def fetch_weekly_nino() -> Tuple[bool, Any]:
+    ok, text = _get_text("https://www.cpc.ncep.noaa.gov/data/indices/wksst9120.for")
+    if not ok:
+        return False, text
+    df = climate_ai.parse_weekly(text)
+    return (True, df) if not df.empty else (False, "empty")
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def fetch_dmi() -> Tuple[bool, Any]:
+    ok, text = _get_text("https://psl.noaa.gov/gcos_wgsp/Timeseries/Data/dmi.had.long.data")
+    if not ok:
+        return False, text
+    df = climate_ai.parse_psl_monthly(text)
+    return (True, df) if not df.empty else (False, "empty")
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def fetch_sea_box(key: str) -> Tuple[bool, Any]:
+    lat, lon, stride = SEA_BOXES[key]
+    start = (utc_now() - timedelta(days=150)).strftime("%Y-%m-%dT12:00:00Z")
+    ok, text = _get_text(climate_ai.erddap_url(OISST, start, lat, lon, stride), timeout=60)
+    if not ok:
+        return False, text
+    df = climate_ai.box_series(climate_ai.parse_erddap_csv(text))
+    return (True, df) if not df.empty else (False, "empty")
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def fetch_sst_map() -> Tuple[bool, Any]:
+    start = (utc_now() - timedelta(days=6)).strftime("%Y-%m-%dT12:00:00Z")
+    ok, text = _get_text(climate_ai.erddap_url(OISST, start, (-30.0, 30.0), (-179.875, 179.875), 10,
+                                               variables=("anom",)), timeout=60)
+    if not ok:
+        return False, text
+    df = climate_ai.parse_erddap_csv(text)
+    if df.empty:
+        return False, "empty"
+    df = df[df["time"] == df["time"].max()].dropna(subset=["anom"])
+    return True, df
+
+
+@st.cache_data(ttl=3 * 3600, show_spinner=False)
+def fetch_cyclones() -> Tuple[bool, Any]:
+    to = utc_now()
+    try:
+        r = requests.get("https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH",
+                         params={"eventlist": "TC", "fromdate": (to - timedelta(days=75)).strftime("%Y-%m-%d"),
+                                 "todate": to.strftime("%Y-%m-%d")}, timeout=30)
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        return True, climate_ai.gdacs_storms(r.json())
+    except Exception as exc:
+        return False, str(exc)
+
+
+@st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
+def fetch_era5_rain() -> Tuple[bool, Any]:
+    end = (utc_now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    try:
+        r = om_get(om_url("archive"), {
+            "latitude": ",".join(str(v[0]) for v in ERA5_POINTS.values()),
+            "longitude": ",".join(str(v[1]) for v in ERA5_POINTS.values()),
+            "start_date": "1980-11-01", "end_date": end, "daily": "precipitation_sum", "timezone": "Asia/Dubai",
+        }, timeout=90)
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        blocks = r.json()
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        frames = []
+        for name, b in zip(ERA5_POINTS, blocks):
+            d = b.get("daily") or {}
+            frames.append(pd.DataFrame({"date": d.get("time") or [], "rain": d.get("precipitation_sum") or [], "point": name}))
+        out = pd.concat(frames, ignore_index=True)
+        out["rain"] = pd.to_numeric(out["rain"], errors="coerce").fillna(0)
+        return True, out
+    except Exception as exc:
+        return False, str(exc)
+
+
+def gauge_svg(value: Optional[float], color: str) -> str:
+    """Animated half-circle gauge from -3 to +3 °C."""
+    v = 0.0 if value is None or pd.isna(value) else max(-3.0, min(3.0, float(value)))
+    angle = (v + 3) / 6 * 180 - 90  # -90 (left) .. +90 (right)
+    ticks = ""
+    for t in (-3, -2, -1, 0, 1, 2, 3):
+        a = math.radians((t + 3) / 6 * 180 - 180)
+        x1, y1 = 150 + 112 * math.cos(a), 150 + 112 * math.sin(a)
+        x2, y2 = 150 + 128 * math.cos(a), 150 + 128 * math.sin(a)
+        xt, yt = 150 + 142 * math.cos(a), 150 + 142 * math.sin(a)
+        ticks += (f"<line x1='{x1:.1f}' y1='{y1:.1f}' x2='{x2:.1f}' y2='{y2:.1f}' stroke='#cbd5e1' stroke-width='2'/>"
+                  f"<text x='{xt:.1f}' y='{yt + 4:.1f}' fill='#cbd5e1' font-size='12' text-anchor='middle'>{t:+d}</text>")
+    return f"""
+<svg viewBox='0 0 300 175' class='gauge'>
+  <defs><linearGradient id='gg' x1='0' x2='1'>
+    <stop offset='0' stop-color='#1d4ed8'/><stop offset='0.42' stop-color='#93c5fd'/>
+    <stop offset='0.5' stop-color='#e2e8f0'/><stop offset='0.58' stop-color='#fca5a5'/><stop offset='1' stop-color='#b91c1c'/>
+  </linearGradient></defs>
+  <path d='M 30 150 A 120 120 0 0 1 270 150' fill='none' stroke='url(#gg)' stroke-width='18' stroke-linecap='round'/>
+  {ticks}
+  <g class='needle' style='--angle:{angle:.1f}deg'>
+    <line x1='150' y1='150' x2='150' y2='46' stroke='#fff' stroke-width='4' stroke-linecap='round'/>
+    <circle cx='150' cy='150' r='9' fill='{color}' stroke='#fff' stroke-width='3'/>
+  </g>
+</svg>"""
+
+
 with tab6:
-    st.markdown(tr("### النينيو والنينيا ببساطة", "### El Niño and La Niña, simply"))
-    st.write(tr(
-        "هذا ليس طقس الغد في الإمارات. هو درجة حرارة سطح المحيط الهادئ قرب خط الاستواء. إذا سخن الماء أكثر من المعتاد سميناه نينيو، وإذا برد سميناه نينيا. القياس من منطقة تُسمى نينيو 3.4.",
-        "This is not tomorrow's UAE weather. It is the sea-surface temperature of the equatorial Pacific. Warmer than usual is El Niño, cooler is La Niña. It is measured in a box called Niño 3.4.",
-    ))
-    ok_oni, oni = fetch_oni()
-    if not ok_oni:
-        st.error(tr(f"تعذر مؤشر النينيو: {oni}", f"ENSO index fetch failed: {oni}"))
-    else:
-        latest = oni.iloc[-1]
-        anom = float(latest["anom"])
-        if anom >= 0.5:
-            phase, color, meaning = (
-                tr("نينيو", "El Niño"),
-                "#b91c1c",
-                tr("المحيط أدفأ من المعتاد. إحصائياً يميل شتاء شبه الجزيرة إلى رطوبة أعلى، لكن هذا ليس وعداً بمطر على الإمارات.", "The ocean is warmer than usual. Statistically the peninsula winter leans wetter, but this is not a promise of UAE rain."),
-            )
-        elif anom <= -0.5:
-            phase, color, meaning = (
-                tr("نينيا", "La Niña"),
-                "#1d4ed8",
-                tr("المحيط أبرد من المعتاد. إحصائياً يميل الشتاء إلى جفاف أكثر، والحالات القوية المنفردة تبقى ممكنة.", "The ocean is cooler than usual. Statistically winter leans drier, though strong individual events remain possible."),
-            )
-        else:
-            phase, color, meaning = (
-                tr("محايد", "Neutral"),
-                "#64748b",
-                tr("لا نينيو ولا نينيا. طقس الإمارات يتحدد أكثر بالمنخفضات المحلية ودورة الخليج والحجر.", "Neither El Niño nor La Niña. UAE weather is driven more by local lows, the Gulf cycle and the Hajar."),
-            )
-        st.markdown(
-            f"<div class='card' style='border-right:6px solid {color};text-align:center;'>"
-            f"<div class='muted'>{tr('الحالة الآن', 'Current phase')}</div>"
-            f"<div style='font-size:2rem;font-weight:800;color:{color};'>{phase}</div>"
-            f"<div style='font-size:1.4rem;'>{anom:+.2f} °C</div>"
-            f"<p>{meaning}</p>"
-            f"<div class='muted'>{tr('آخر موسم محسوب', 'Latest season')}: {latest['season']} {int(latest['year'])}</div>"
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-        c1, c2, c3 = st.columns(3)
-        c1.markdown(tr("**أحمر: نينيو**<br>أعلى من +0.5", "**Red: El Niño**<br>above +0.5"), unsafe_allow_html=True)
-        c2.markdown(tr("**رمادي: محايد**<br>بين -0.5 و +0.5", "**Grey: Neutral**<br>between -0.5 and +0.5"), unsafe_allow_html=True)
-        c3.markdown(tr("**أزرق: نينيا**<br>أدنى من -0.5", "**Blue: La Niña**<br>below -0.5"), unsafe_allow_html=True)
-        st.markdown(tr("#### أين يُقاس؟", "#### Where is it measured?"))
-        box = pd.DataFrame({"lat": [0, 0, 5, -5], "lon": [-170, -120, -145, -145], "name": ["غرب", "شرق", "شمال", "جنوب"]})
-        figm = px.scatter_mapbox(box, lat="lat", lon="lon", hover_name="name", zoom=1.4, center=dict(lat=5, lon=-145), mapbox_style="carto-positron", height=360)
-        figm.update_traces(marker=dict(size=14, color=color))
-        figm.update_layout(margin=dict(l=0, r=0, t=0, b=0), title=tr("مربع نينيو 3.4 في المحيط الهادئ", "Niño 3.4 box in the Pacific"))
-        st.plotly_chart(figm, use_container_width=True)
-        st.caption(tr("النقطة في وسط المحيط الهادئ، بعيداً عن الخليج. أثرها علينا غير مباشر ويظهر في اتجاه الموسم لا في طقس اليوم.", "The point is in the middle of the Pacific, far from the Gulf. Its effect on us is indirect and shows in the season, not in today's weather."))
-        recent = oni.tail(36)
-        fig = go.Figure()
-        fig.add_hrect(y0=0.5, y1=3, fillcolor="#fecaca", opacity=0.7, line_width=0)
-        fig.add_hrect(y0=-3, y1=-0.5, fillcolor="#bfdbfe", opacity=0.7, line_width=0)
-        fig.add_trace(go.Scatter(x=recent["label"], y=recent["anom"], mode="lines+markers", line=dict(color="#b45309", width=3), name=tr("المؤشر", "Index")))
-        fig.update_layout(height=380, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", title=tr("مسار المؤشر آخر 3 سنوات", "Index path, last 3 years"), yaxis_title="°C", legend=dict(orientation="h"))
-        st.plotly_chart(fig, use_container_width=True)
-        st.markdown(tr("#### ماذا يعني هذا للإمارات؟", "#### What does this mean for the UAE?"))
-        st.write(tr(
-            "لا تُقرأ الحالة كتنبؤ مطر لمدينة. هي خلفية للموسم. المطر عندنا يبقى مرتبطاً بمرور المنخفض، ورطوبة بحر عُمان، ورفع جبال الحجر. النينيو يرفع احتمال الشتاء الأرطب، ولا يحدد يوم المطر ولا مكانه.",
-            "Do not read the phase as a rain forecast for a city. It is background for the season. Rain here still depends on a passing low, Gulf of Oman moisture and Hajar lift. El Niño raises the chance of a wetter winter; it does not set the day or the place.",
+    st.markdown(
+        f"<div class='sec-title'><span>🌊</span>{tr('مرصد المحيطات والمناخ', 'Ocean & climate observatory')}</div>"
+        f"<div class='sec-sub'>{tr('النينيو وثنائي القطب في المحيط الهندي وحرارة بحارنا والأعاصير، وما تعنيه للإمارات بالأرقام.', 'El Niño, the Indian Ocean Dipole, our seas and cyclones — and what they mean for the UAE, in numbers.')}</div>",
+        unsafe_allow_html=True,
+    )
+    with st.spinner(tr("يجمع 71wm بيانات المحيطات...", "71wm is gathering ocean data...")):
+        ok_r, roni = fetch_enso_index("roni")
+        ok_o, oni_df = fetch_enso_index("oni")
+        ok_w, weekly = fetch_weekly_nino()
+        ok_d, dmi = fetch_dmi()
+        seas = {k: fetch_sea_box(k) for k in SEA_BOXES}
+        ok_c, storms = fetch_cyclones()
+    enso = roni if ok_r else (oni_df if ok_o else pd.DataFrame())
+    index_name = "RONI" if ok_r else ("ONI" if ok_o else "—")
+    roni_now = float(enso["anom"].iloc[-1]) if not enso.empty else None
+    roni_season = f"{enso['season'].iloc[-1]}" if not enso.empty else ""
+    roni_year = int(enso["year"].iloc[-1]) if not enso.empty else None
+    weekly_now = float(weekly["n34"].iloc[-1]) if ok_w and not weekly.empty else None
+    weekly_date = weekly["date"].iloc[-1] if ok_w and not weekly.empty else None
+
+    def sea_now(key):
+        ok_s, d = seas[key]
+        if not ok_s or d.empty:
+            return None
+        last = d.tail(7)
+        return float(last["sst"].mean()), float(last["anom"].mean())
+
+    gulf_now, oman_now, arab_now = sea_now("gulf"), sea_now("oman"), sea_now("arabian")
+    dmi_live = None
+    if seas["iod_w"][0] and seas["iod_e"][0]:
+        w_, e_ = seas["iod_w"][1].tail(7), seas["iod_e"][1].tail(7)
+        if not w_.empty and not e_.empty:
+            dmi_live = float(w_["anom"].mean() - e_["anom"].mean())
+    dmi_monthly = float(dmi["value"].iloc[-1]) if ok_d and not dmi.empty else None
+    dmi_now = dmi_live if dmi_live is not None else dmi_monthly
+    active_arab = 0
+    if ok_c and not storms.empty:
+        recent = storms[storms["to"] >= pd.Timestamp(utc_now()) - pd.Timedelta(days=2)]
+        active_arab = int((recent["lon"] < 77).sum())
+
+    label, strength, ecolor = climate_ai.enso_phase(roni_now, lang)
+    iod_label, iod_color = climate_ai.iod_phase(dmi_now, lang)
+
+    # ---------------- hero ----------------
+    def orb(title, value, sub, color):
+        return (f"<div class='orb'><div class='orb-t'>{title}</div><div class='orb-v' style='color:{color}' dir='ltr'>{value}</div>"
+                f"<div class='orb-s'>{sub}</div></div>")
+
+    season_txt = (climate_ai.SEASON_AR.get(roni_season, roni_season) if lang == "ar" else roni_season)
+    orbs = orb(index_name, f"{roni_now:+.2f}°" if roni_now is not None else "—", f"{season_txt} {roni_year or ''}", ecolor)
+    orbs += orb(tr("نينيو 3.4 أسبوعي", "Weekly Niño 3.4"), f"{weekly_now:+.1f}°" if weekly_now is not None else "—",
+                f"{weekly_date:%d/%m}" if weekly_date is not None else "", ecolor)
+    orbs += orb(tr("ثنائي القطب الهندي", "Indian Ocean Dipole"), f"{dmi_now:+.2f}°" if dmi_now is not None else "—", iod_label, iod_color)
+    orbs += orb(tr("الخليج العربي", "Arabian Gulf"), f"{gulf_now[0]:.1f}°" if gulf_now else "—",
+                (f"{gulf_now[1]:+.1f}° " + tr("عن المعدل", "vs normal")) if gulf_now else "", "#38bdf8")
+    st.markdown(
+        f"""<div class='enso-hero' dir='{side}'>
+  <svg class='waves' viewBox='0 0 1200 120' preserveAspectRatio='none'>
+    <path class='w1' d='M0,60 C150,100 350,20 600,60 C850,100 1050,20 1200,60 L1200,120 L0,120 Z'/>
+    <path class='w2' d='M0,70 C200,30 400,110 600,70 C800,30 1000,110 1200,70 L1200,120 L0,120 Z'/>
+  </svg>
+  <div class='hero-grid'>
+    <div class='hero-left'>
+      <div class='hero-kicker'>{tr('حالة المحيط الهادئ الآن', 'Pacific state now')}</div>
+      <div class='hero-phase' style='color:{ecolor};text-shadow:0 0 28px {ecolor}88'>{label}</div>
+      <div class='hero-strength'>{strength}</div>
+      {gauge_svg(roni_now, ecolor)}
+    </div>
+    <div class='hero-orbs'>{orbs}</div>
+  </div>
+</div>""",
+        unsafe_allow_html=True,
+    )
+
+    # ---------------- link to UAE rainfall (computed first, used by the smart read) ----------------
+    ok_e, era5 = fetch_era5_rain()
+    link, stats = pd.DataFrame(), {}
+    if ok_e and not enso.empty:
+        link = climate_ai.link_table(climate_ai.winter_totals(era5), enso, dmi if ok_d else None)
+        stats = climate_ai.link_stats(link)
+
+    read = climate_ai.smart_read(lang, roni_now, roni_season, weekly_now, dmi_now, gulf_now, arab_now,
+                                 stats, uae_now.month, active_arab)
+    st.markdown(
+        f"""<div class='ai-card' dir='{side}'>
+  <div class='ai-top'><span class='ai-tag'>✨ {tr('القراءة العلمية لـ 71wm', '71wm scientific read')}</span>
+  <span class='ai-conf' style='background:{ecolor}'>{label} {strength}</span></div>
+  <p class='ai-head'>{read['headline']}</p>
+  <ul>{''.join(f'<li>{b}</li>' for b in read['bullets'])}</ul>
+</div>""",
+        unsafe_allow_html=True,
+    )
+
+    # ---------------- global ocean pulse ----------------
+    st.markdown(f"<div class='sec-mini'>{tr('نبض المحيطات المدارية', 'Tropical ocean pulse')}</div>", unsafe_allow_html=True)
+    ok_m, sstmap = fetch_sst_map()
+    if ok_m:
+        gm = go.Figure(go.Scattergeo(
+            lat=sstmap["latitude"], lon=sstmap["longitude"], mode="markers",
+            marker=dict(symbol="square", size=7.5, color=sstmap["anom"], colorscale="RdBu_r", cmin=-3, cmax=3,
+                        colorbar=dict(title="°C", thickness=12, len=0.7)),
+            hovertemplate="%{lat:.1f}, %{lon:.1f}<br>%{marker.color:+.1f}°C<extra></extra>", showlegend=False,
         ))
-        st.markdown(tr("#### ما الذي قد يؤثر على الدولة خلال 3 أيام؟", "#### What may affect the country in the next 3 days?"))
+        boxes = [
+            ("Niño 3.4", tr("نينيو 3.4", "Niño 3.4"), (-5, 5), (-170, -120), "#111827"),
+            ("IOD W", tr("ثنائي القطب غرب", "Dipole west"), (-10, 10), (50, 70), "#7c2d12"),
+            ("IOD E", tr("ثنائي القطب شرق", "Dipole east"), (-10, 0), (90, 110), "#164e63"),
+            ("Arabian", tr("بحر العرب", "Arabian Sea"), (12, 22), (58, 70), "#7c3aed"),
+        ]
+        for _, name, la, lo, colr in boxes:
+            gm.add_trace(go.Scattergeo(lat=[la[0], la[0], la[1], la[1], la[0]], lon=[lo[0], lo[1], lo[1], lo[0], lo[0]],
+                                       mode="lines", line=dict(color=colr, width=2.5), name=name, hoverinfo="name"))
+            gm.add_trace(go.Scattergeo(lat=[la[1] + 3], lon=[(lo[0] + lo[1]) / 2], mode="text", text=[name],
+                                       textfont=dict(size=12, color=colr), showlegend=False, hoverinfo="skip"))
+        gm.add_trace(go.Scattergeo(lat=[24.4], lon=[54.4], mode="markers+text", text=[tr("الإمارات", "UAE")],
+                                   textposition="top center", marker=dict(size=11, color="#d4af37", symbol="star"),
+                                   showlegend=False))
+        gm.update_geos(projection_type="natural earth", showland=True, landcolor="#e5e7eb", showocean=True, oceancolor="#f8fafc",
+                       lataxis_range=[-35, 40], lonaxis_range=[30, 290], showcountries=False, coastlinecolor="#94a3b8")
+        gm.update_layout(height=430, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)",
+                         legend=dict(orientation="h", y=-0.02))
+        st.plotly_chart(gm, use_container_width=True, config={"displayModeBar": False})
         st.caption(tr(
-            "نجمع ECMWF وICON وGFS. الاتفاق بين الثلاثة أوضح من رقم نموذج واحد. هذا مراقبة لا تحذير.",
-            "We blend ECMWF, ICON and GFS. Agreement among the three is clearer than one model. This is monitoring, not a warning.",
+            f"شذوذ حرارة سطح البحر ليوم {sstmap['time'].max():%d/%m/%Y} من بيانات OISST v2.1 (الأحمر أدفأ من المعتاد، الأزرق أبرد). المعدل المرجعي 1971–2000.",
+            f"Sea-surface temperature anomaly for {sstmap['time'].max():%d/%m/%Y} from OISST v2.1 (red warmer, blue cooler than normal). Baseline 1971–2000.",
         ))
+    else:
+        st.caption(tr("خريطة حرارة المحيطات غير متاحة الآن.", "Ocean temperature map unavailable right now."))
+
+    # ---------------- indices ----------------
+    st.markdown(f"<div class='sec-mini'>{tr('المؤشرات والتوقع', 'Indices and outlook')}</div>", unsafe_allow_html=True)
+    t_now, t_hist, t_week, t_iod = st.tabs([
+        tr("التوقع للأشهر القادمة", "Months ahead"), tr("السجل منذ 1950", "Record since 1950"),
+        tr("القراءات الأسبوعية", "Weekly readings"), tr("ثنائي القطب الهندي", "Indian Ocean Dipole"),
+    ])
+    with t_now:
+        if enso.empty:
+            st.info(tr("مؤشر النينيو غير متاح الآن.", "ENSO index unavailable right now."))
+        else:
+            fc = climate_ai.analog_forecast(enso)
+            recent = enso[enso["date"] >= enso["date"].max() - pd.DateOffset(years=6)]
+            fig = go.Figure()
+            fig.add_hrect(y0=0.5, y1=4, fillcolor="#fee2e2", opacity=0.55, line_width=0)
+            fig.add_hrect(y0=-4, y1=-0.5, fillcolor="#dbeafe", opacity=0.55, line_width=0)
+            fig.add_trace(go.Bar(x=recent["date"], y=recent["anom"], name=index_name,
+                                 marker_color=["#dc2626" if v >= 0.5 else "#2563eb" if v <= -0.5 else "#94a3b8" for v in recent["anom"]]))
+            if fc:
+                for path in fc["paths"]:
+                    fig.add_trace(go.Scatter(x=fc["dates"], y=path, mode="lines", line=dict(color="rgba(100,116,139,.25)", width=1),
+                                             showlegend=False, hoverinfo="skip"))
+                fig.add_trace(go.Scatter(x=fc["dates"] + fc["dates"][::-1], y=list(fc["p90"]) + list(fc["p10"])[::-1],
+                                         fill="toself", fillcolor="rgba(212,175,55,.18)", line=dict(width=0),
+                                         name=tr("نطاق 10–90٪", "10–90% range"), hoverinfo="skip"))
+                fig.add_trace(go.Scatter(x=fc["dates"], y=fc["mean"], mode="lines+markers", line=dict(color="#b45309", width=3.5),
+                                         name=tr("توقع التماثل التاريخي", "Historical-analog outlook")))
+            fig.update_layout(height=420, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                              yaxis=dict(title="°C", gridcolor="#eef2f7", zeroline=True, zerolinecolor="#64748b"),
+                              legend=dict(orientation="h", y=-0.15), font=dict(size=13), bargap=0.15)
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            if fc:
+                probs = fc["probs"]
+                cells = ""
+                for dte, p in list(zip(fc["dates"], probs))[:6]:
+                    mlabel = f"{dte:%m/%Y}"
+                    cells += (f"<div class='prob-col'><div class='prob-bar'>"
+                              f"<i style='height:{p['nino'] * 100:.0f}%;background:#dc2626'></i>"
+                              f"<i style='height:{p['neutral'] * 100:.0f}%;background:#cbd5e1'></i>"
+                              f"<i style='height:{p['nina'] * 100:.0f}%;background:#2563eb'></i></div>"
+                              f"<b>{p['nino'] * 100:.0f}%</b><span>{mlabel}</span></div>")
+                st.markdown(
+                    f"<div class='prob-wrap' dir='ltr'>{cells}</div>"
+                    f"<div class='prob-legend' dir='{side}'><span style='color:#dc2626'>■ {tr('نينيو', 'El Niño')}</span> "
+                    f"<span style='color:#94a3b8'>■ {tr('محايد', 'Neutral')}</span> <span style='color:#2563eb'>■ {tr('نينيا', 'La Niña')}</span></div>",
+                    unsafe_allow_html=True,
+                )
+                yrs = ("، " if lang == "ar" else ", ").join(str(y) for y in fc["analog_years"])
+                st.caption(tr(
+                    f"توقع إحصائي من 71wm بطريقة التماثل التاريخي: أقرب {len(fc['analog_years'])} مسارات ماضية للمؤشر في الوقت نفسه من السنة (السنوات: {yrs})، وما تلاها. للتوقع الرسمي راجع مركز التنبؤ المناخي الأمريكي والمنظمة العالمية للأرصاد الجوية.",
+                    f"71wm statistical outlook by historical analogs: the {len(fc['analog_years'])} past index paths most like today at the same time of year (years: {yrs}) and what followed. For the official outlook see NOAA CPC and the WMO.",
+                ))
+    with t_hist:
+        if not enso.empty:
+            fig = go.Figure(go.Bar(x=enso["date"], y=enso["anom"],
+                                   marker_color=["#dc2626" if v >= 0.5 else "#2563eb" if v <= -0.5 else "#cbd5e1" for v in enso["anom"]],
+                                   name=index_name, hovertemplate="%{x|%Y-%m}: %{y:+.2f}°<extra></extra>"))
+            for c in climate_ai.CYCLONES:
+                when = pd.Timestamp(c.year, c.month, 15)
+                fig.add_trace(go.Scatter(x=[when], y=[3.1], mode="markers+text", text=[c.name_ar if lang == "ar" else c.name],
+                                         textposition="top center", marker=dict(symbol="triangle-down", size=11, color="#7c3aed"),
+                                         showlegend=False, hovertemplate=(c.note_ar if lang == "ar" else c.note_en) + "<extra></extra>"))
+            for when, ar_t, en_t in climate_ai.UAE_EVENTS:
+                fig.add_trace(go.Scatter(x=[when], y=[-3.1], mode="markers+text", text=[tr(ar_t, en_t)], textposition="bottom center",
+                                         marker=dict(symbol="triangle-up", size=11, color="#0e7490"), showlegend=False))
+            fig.update_layout(height=430, margin=dict(l=8, r=8, t=30, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                              yaxis=dict(title="°C", range=[-3.8, 3.8], gridcolor="#eef2f7"), font=dict(size=12), bargap=0)
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            st.caption(tr("المثلثات البنفسجية أعاصير أثّرت على عُمان والمنطقة، والزرقاء أحداث مطرية بارزة في الإمارات.",
+                          "Purple triangles: cyclones that affected Oman and the region. Teal: notable UAE rain events."))
+    with t_week:
+        if ok_w:
+            wk = weekly[weekly["date"] >= weekly["date"].max() - pd.DateOffset(weeks=78)]
+            fig = go.Figure()
+            for col, name, colr in (("n12", "Niño 1+2", "#f97316"), ("n3", "Niño 3", "#ef4444"), ("n34", "Niño 3.4", "#7f1d1d"), ("n4", "Niño 4", "#a855f7")):
+                fig.add_trace(go.Scatter(x=wk["date"], y=wk[col], name=name, mode="lines",
+                                         line=dict(color=colr, width=3.5 if col == "n34" else 1.8)))
+            fig.add_hline(y=0.5, line_dash="dot", line_color="#dc2626")
+            fig.add_hline(y=-0.5, line_dash="dot", line_color="#2563eb")
+            fig.update_layout(height=380, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                              yaxis=dict(title="°C", gridcolor="#eef2f7"), legend=dict(orientation="h", y=-0.15), hovermode="x unified")
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            st.caption(tr("مناطق نينيو الأربع من الشرق (1+2 قرب أمريكا الجنوبية) إلى الغرب (4 في وسط المحيط). المعدل المرجعي 1991–2020.",
+                          "The four Niño regions from east (1+2 off South America) to west (4, central Pacific). Baseline 1991–2020."))
+        else:
+            st.info(tr("القراءات الأسبوعية غير متاحة الآن.", "Weekly readings unavailable right now."))
+    with t_iod:
+        fig = go.Figure()
+        if ok_d:
+            dd = dmi[dmi["date"] >= dmi["date"].max() - pd.DateOffset(years=12)]
+            fig.add_trace(go.Bar(x=dd["date"], y=dd["value"], name=tr("شهري (HadISST)", "Monthly (HadISST)"),
+                                 marker_color=["#ea580c" if v >= 0.4 else "#0891b2" if v <= -0.4 else "#cbd5e1" for v in dd["value"]]))
+        if seas["iod_w"][0] and seas["iod_e"][0]:
+            mw = seas["iod_w"][1].set_index("time")["anom"]
+            me = seas["iod_e"][1].set_index("time")["anom"]
+            live_series = (mw - me).dropna().rolling(7, min_periods=3).mean()
+            fig.add_trace(go.Scatter(x=live_series.index, y=live_series.values, name=tr("يومي آني (OISST)", "Daily live (OISST)"),
+                                     line=dict(color="#111827", width=2.5)))
+        fig.add_hline(y=0.4, line_dash="dot", line_color="#ea580c")
+        fig.add_hline(y=-0.4, line_dash="dot", line_color="#0891b2")
+        fig.update_layout(height=380, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                          yaxis=dict(title="°C", gridcolor="#eef2f7"), legend=dict(orientation="h", y=-0.15))
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+        st.caption(tr(
+            "ثنائي القطب = شذوذ حرارة غرب المحيط الهندي (50–70° شرقاً) ناقص شرقه (90–110° شرقاً). الموجب يدفئ بحر العرب ويرتبط بنشاط إعصاري أعلى.",
+            "Dipole = western Indian Ocean anomaly (50–70°E) minus eastern (90–110°E). Positive warms the Arabian Sea and goes with more cyclone activity.",
+        ))
+
+    # ---------------- UAE link ----------------
+    st.markdown(f"<div class='sec-mini'>{tr('الرابط مع أمطار الإمارات', 'Link to UAE rainfall')}</div>", unsafe_allow_html=True)
+    if not stats:
+        st.info(tr("تعذر حساب الرابط الآن (أرشيف الأمطار أو المؤشر غير متاح).", "Could not compute the link now (rain archive or index unavailable)."))
+    else:
+        lc1, lc2 = st.columns([3, 2])
+        with lc1:
+            colors = link["phase"].map({"nino": "#dc2626", "nina": "#2563eb", "neutral": "#94a3b8"})
+            sc = go.Figure(go.Scatter(
+                x=link["enso"], y=link["rain"], mode="markers+text", text=link["winter"].astype(str), textposition="top center",
+                textfont=dict(size=9, color="#475569"), marker=dict(size=11, color=colors, line=dict(color="#fff", width=1)),
+                hovertemplate=tr("شتاء %{text}", "Winter %{text}") + "<br>%{x:+.2f}° · %{y:.0f} mm<extra></extra>", showlegend=False,
+            ))
+            m, b0 = np.polyfit(link["enso"], link["rain"], 1)
+            xs = np.linspace(link["enso"].min(), link["enso"].max(), 20)
+            sc.add_trace(go.Scatter(x=xs, y=m * xs + b0, mode="lines", line=dict(color="#b45309", dash="dash"), showlegend=False, hoverinfo="skip"))
+            if roni_now is not None:
+                sc.add_vline(x=roni_now, line_color=ecolor, line_width=3,
+                             annotation_text=tr("الآن", "Now"), annotation_position="top")
+            sc.add_hline(y=stats["median"], line_dash="dot", line_color="#64748b")
+            sc.update_layout(height=430, margin=dict(l=8, r=8, t=24, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                             xaxis=dict(title=f"{index_name} {tr('(نوفمبر–يناير)', '(NDJ)')}", gridcolor="#eef2f7", zeroline=True),
+                             yaxis=dict(title=tr("أمطار نوفمبر–أبريل (ملم)", "Nov–Apr rainfall (mm)"), gridcolor="#eef2f7"), font=dict(size=13))
+            st.plotly_chart(sc, use_container_width=True, config={"displayModeBar": False})
+        with lc2:
+            comp = stats["comp"]
+            names = {"nino": tr("نينيو", "El Niño"), "neutral": tr("محايد", "Neutral"), "nina": tr("نينيا", "La Niña")}
+            colmap = {"nino": "#dc2626", "neutral": "#94a3b8", "nina": "#2563eb"}
+            order_ = [k for k in ("nino", "neutral", "nina") if k in comp.index]
+            cb = go.Figure(go.Bar(
+                x=[names[k] for k in order_], y=[comp.loc[k, "anom"] for k in order_], marker_color=[colmap[k] for k in order_],
+                text=[f"{comp.loc[k, 'anom']:+.0f}%<br>({int(comp.loc[k, 'n'])})" for k in order_], textposition="outside",
+            ))
+            cb.update_layout(height=300, margin=dict(l=8, r=8, t=30, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                             title=dict(text=tr("انحراف الأمطار عن المعدل", "Rainfall vs average"), font=dict(size=14)),
+                             yaxis=dict(title="%", gridcolor="#eef2f7", zeroline=True, zerolinecolor="#334155"), font=dict(size=13))
+            st.plotly_chart(cb, use_container_width=True, config={"displayModeBar": False})
+            r_txt = f"r = {stats['r_enso']:+.2f}"
+            if stats.get("r_iod") is not None:
+                r_txt += f" · {tr('ثنائي القطب', 'dipole')} r = {stats['r_iod']:+.2f}"
+            st.markdown(
+                f"<div class='bl-box' dir='{side}'><p><b>{tr('قوة العلاقة', 'Strength of the link')}:</b> <span dir='ltr'>{r_txt}</span> "
+                f"{tr('على', 'over')} {stats['n']} {tr('شتاءً', 'winters')}. "
+                f"{tr('العلاقة', 'The link is')} {tr('دالة إحصائياً', 'statistically significant') if stats['sig_enso'] else tr('ضعيفة وغير دالة إحصائياً', 'weak and not significant')}.</p></div>",
+                unsafe_allow_html=True,
+            )
+
+        # ENSO x IOD matrix from the same data
+        if link["iod"].notna().sum() >= 10:
+            lk = link.dropna(subset=["iod"]).copy()
+            lk["iodp"] = np.where(lk["iod"] >= 0.4, "pos", np.where(lk["iod"] <= -0.4, "neg", "neu"))
+            cur_e = None if roni_now is None else ("nino" if roni_now >= 0.5 else "nina" if roni_now <= -0.5 else "neutral")
+            cur_i = None if dmi_now is None else ("pos" if dmi_now >= 0.4 else "neg" if dmi_now <= -0.4 else "neu")
+            iod_names = {"pos": tr("ثنائي قطب موجب", "Positive dipole"), "neu": tr("ثنائي قطب محايد", "Neutral dipole"),
+                         "neg": tr("ثنائي قطب سالب", "Negative dipole")}
+            grid_html = "<div class='mx-grid'><div></div>" + "".join(f"<div class='mx-h'>{iod_names[i]}</div>" for i in ("neg", "neu", "pos"))
+            for e_ in ("nino", "neutral", "nina"):
+                grid_html += f"<div class='mx-h'>{names[e_]}</div>"
+                for i_ in ("neg", "neu", "pos"):
+                    cell = lk[(lk["phase"] == e_) & (lk["iodp"] == i_)]
+                    here = " mx-now" if (e_ == cur_e and i_ == cur_i) else ""
+                    if cell.empty:
+                        grid_html += f"<div class='mx-c{here}'><span>—</span><small>{tr('لا حالات', 'no cases')}</small></div>"
+                        continue
+                    a = cell["anom_pct"].mean()
+                    bg = "#fee2e2" if a <= -15 else "#dcfce7" if a >= 15 else "#f1f5f9"
+                    grid_html += (f"<div class='mx-c{here}' style='background:{bg}'><span dir='ltr'>{a:+.0f}%</span>"
+                                  f"<small>{len(cell)} {tr('شتاء', 'winters')}</small>"
+                                  + (f"<em>{tr('أنت هنا', 'You are here')}</em>" if here else "") + "</div>")
+            grid_html += "</div>"
+            st.markdown(f"<div class='bl-label' style='margin-top:8px'>{tr('أمطار الشتاء حسب النينيو وثنائي القطب معاً', 'Winter rain by ENSO and dipole together')}</div>"
+                        f"<div dir='{side}'>{grid_html}</div>", unsafe_allow_html=True)
+
+        try:
+            alm = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "climate_yearly_almanac_till_dec_20252.csv"), header=1)
+            rec = climate_ai.records_by_phase(alm, enso)
+            if not rec.empty:
+                parts = []
+                for k in ("nino", "neutral", "nina"):
+                    if k in rec.index and rec.loc[k, "winters"] > 0:
+                        parts.append(f"<b>{names[k]}</b>: " + tr(f"بمعدل {rec.loc[k, 'per_winter']:.1f} رقماً قياسياً لكل شتاء", f"{rec.loc[k, 'per_winter']:.1f} records per winter")
+                                     + f" ({int(rec.loc[k, 'records'])} / {int(rec.loc[k, 'winters'])})")
+                st.markdown(
+                    f"<div class='bl-box' dir='{side}' style='margin-top:10px'><div class='bl-label'>📚 {tr('من سجلات الدولة', 'From national records')}</div>"
+                    f"<p>{tr('الأرقام القياسية اليومية للأمطار (2003–2025) في أشهر نوفمبر–أبريل، موزعة حسب حالة المحيط في ذلك الشتاء:', 'Daily rainfall records (2003–2025) in Nov–Apr, by the ENSO state of that winter:')}<br>"
+                    + " · ".join(parts) + "</p></div>",
+                    unsafe_allow_html=True,
+                )
+        except Exception:
+            pass
+        st.caption(tr(
+            "الأمطار من إعادة التحليل ERA5 (عبر Open-Meteo) لست نقاط في الدولة منذ شتاء 1980/81. ERA5 تقدير شبكي قد يختلف عن مقاييس المحطات، والارتباط لا يعني السببية.",
+            "Rainfall from the ERA5 reanalysis (via Open-Meteo) at six UAE points since winter 1980/81. ERA5 is a gridded estimate that can differ from gauges; correlation is not causation.",
+        ))
+
+    # ---------------- our seas ----------------
+    st.markdown(f"<div class='sec-mini'>{tr('حرارة بحارنا', 'Our seas')}</div>", unsafe_allow_html=True)
+    sea_names = {"gulf": tr("الخليج العربي", "Arabian Gulf"), "oman": tr("بحر عُمان", "Sea of Oman"), "arabian": tr("بحر العرب", "Arabian Sea")}
+    sea_colors = {"gulf": "#0ea5e9", "oman": "#14b8a6", "arabian": "#7c3aed"}
+    mc = st.columns(3)
+    for col_, key in zip(mc, ("gulf", "oman", "arabian")):
+        ok_s, d = seas[key]
+        if not ok_s or d.empty:
+            col_.metric(sea_names[key], "—", tr("غير متاح", "n/a"), delta_color="off")
+            continue
+        last = d.tail(7)
+        hw = climate_ai.heatwave_days(d["anom"], 1.0)
+        col_.metric(sea_names[key], f"{last['sst'].mean():.1f}°C", f"{last['anom'].mean():+.1f}° " + tr("عن المعدل", "vs normal"),
+                    delta_color="inverse")
+        if hw >= 5:
+            col_.markdown(f"<span class='src-chip' style='background:#fff1f2;border-color:#fecdd3;color:#9f1239'>🔥 {tr('موجة حر بحرية منذ', 'Marine heatwave for')} {hw} {tr('يوماً', 'days')}</span>",
+                          unsafe_allow_html=True)
+    sfig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08, row_heights=[0.55, 0.45])
+    for key in ("gulf", "oman", "arabian"):
+        ok_s, d = seas[key]
+        if ok_s and not d.empty:
+            sfig.add_trace(go.Scatter(x=d["time"], y=d["sst"], name=sea_names[key], line=dict(color=sea_colors[key], width=2.5)), row=1, col=1)
+            sfig.add_trace(go.Scatter(x=d["time"], y=d["anom"], name=sea_names[key], line=dict(color=sea_colors[key], width=2), showlegend=False), row=2, col=1)
+    sfig.add_hline(y=26.5, line_dash="dot", line_color="#7c3aed", row=1, col=1,
+                   annotation_text=tr("عتبة الأعاصير 26.5°", "Cyclone threshold 26.5°"), annotation_position="top left")
+    sfig.add_hline(y=0, line_color="#334155", row=2, col=1)
+    sfig.update_yaxes(title_text="°C", row=1, col=1, gridcolor="#eef2f7")
+    sfig.update_yaxes(title_text=tr("الشذوذ °", "Anomaly °"), row=2, col=1, gridcolor="#eef2f7")
+    sfig.update_layout(height=480, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                       legend=dict(orientation="h", y=-0.1), hovermode="x unified", font=dict(size=13))
+    st.plotly_chart(sfig, use_container_width=True, config={"displayModeBar": False})
+    st.caption(tr("آخر 150 يوماً من OISST v2.1 (متوسط كل منطقة). موجة الحر البحرية هنا تبسيط: 5 أيام متتالية فأكثر بشذوذ لا يقل عن +1°.",
+                  "Last 150 days of OISST v2.1 (area mean). Marine heatwave is simplified here: 5+ consecutive days at +1° or more."))
+
+    # ---------------- cyclones ----------------
+    st.markdown(f"<div class='sec-mini'>{tr('الأعاصير المدارية', 'Tropical cyclones')}</div>", unsafe_allow_html=True)
+    cy1, cy2 = st.columns([3, 2])
+    with cy1:
+        cmap = go.Figure()
+        if ok_c and not storms.empty:
+            colors_a = storms["alert"].map({"Red": "#dc2626", "Orange": "#f97316", "Green": "#16a34a"}).fillna("#64748b")
+            cmap.add_trace(go.Scattergeo(
+                lat=storms["lat"], lon=storms["lon"], mode="markers+text", text=storms["name"], textposition="top center",
+                marker=dict(size=(storms["wind"].fillna(60) / 9).clip(8, 26), color=colors_a, line=dict(color="#fff", width=1.5), symbol="circle"),
+                customdata=storms[["wind", "country"]].fillna("").values,
+                hovertemplate="<b>%{text}</b><br>%{customdata[0]:.0f} km/h · %{customdata[1]}<extra></extra>", showlegend=False,
+            ))
+        if arab_now:
+            cmap.add_trace(go.Scattergeo(lat=[12, 12, 22, 22, 12], lon=[58, 70, 70, 58, 58], mode="lines",
+                                         line=dict(color="#7c3aed", width=2), name=tr("منطقة رصد بحر العرب", "Arabian Sea box"), hoverinfo="name"))
+        cmap.add_trace(go.Scattergeo(lat=[24.4], lon=[54.4], mode="markers", marker=dict(size=12, color="#d4af37", symbol="star"),
+                                     name=tr("الإمارات", "UAE")))
+        cmap.update_geos(projection_type="mercator", lataxis_range=[-2, 32], lonaxis_range=[42, 98], showland=True,
+                         landcolor="#e5e7eb", showocean=True, oceancolor="#eff6ff", showcountries=True, countrycolor="#cbd5e1")
+        cmap.update_layout(height=430, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=-0.02))
+        st.plotly_chart(cmap, use_container_width=True, config={"displayModeBar": False})
+        if ok_c:
+            n_recent = len(storms)
+            st.caption(tr(f"الأنظمة المدارية في شمال المحيط الهندي خلال آخر 75 يوماً من نظام GDACS (آخر موقع مسجّل): {n_recent}.",
+                          f"Tropical systems in the North Indian Ocean in the last 75 days from GDACS (last reported position): {n_recent}."))
+        else:
+            st.caption(tr("بيانات الأعاصير غير متاحة الآن.", "Cyclone data unavailable right now."))
+    with cy2:
+        cards = ""
+        for c in reversed(climate_ai.CYCLONES):
+            when = pd.Timestamp(c.year, c.month, 15)
+            e_v = climate_ai.index_at(enso, when)
+            d_v = climate_ai.index_at(dmi, when) if ok_d else None
+            e_lab, _, e_col = climate_ai.enso_phase(e_v, lang)
+            i_lab, i_col = climate_ai.iod_phase(d_v, lang)
+            cards += (f"<div class='cy-card'><div class='cy-top'><b>🌀 {c.name_ar if lang == 'ar' else c.name}</b><span>{c.month:02d}/{c.year}</span></div>"
+                      f"<p>{c.note_ar if lang == 'ar' else c.note_en}</p>"
+                      f"<div class='cy-tags'><span style='background:{e_col}'>{e_lab}{f' <bdi>{e_v:+.1f}°</bdi>' if e_v is not None else ''}</span>"
+                      f"<span style='background:{i_col}'>{tr('ثنائي القطب', 'Dipole')} {i_lab}{f' <bdi>{d_v:+.1f}°</bdi>' if d_v is not None else ''}</span></div></div>")
+        st.markdown(f"<div class='cy-list' dir='{side}'>{cards}</div>", unsafe_allow_html=True)
+
+    # ---------------- local drivers (kept from the previous version) ----------------
+    with st.expander(tr("🔭 العوامل المحلية خلال 3 أيام", "🔭 Local drivers, next 3 days")):
         drivers = fetch_uae_drivers()
         if drivers.empty:
             st.info(tr("تعذر جلب مراقبة المنخفض والرطوبة الآن.", "Could not load the low and moisture monitor now."))
@@ -2556,33 +3087,27 @@ with tab6:
             oman_h = avg("بحر عُمان", "humidity")
             hajar_cape = avg("جبال الحجر", "cape")
             hajar_rain = avg("جبال الحجر", "rain")
-            abu_drop = avg("أبوظبي", "drop")
-            ain_drop = avg("العين", "drop")
-            low_score = max(abu_drop, ain_drop)
+            low_score = max(avg("أبوظبي", "drop"), avg("العين", "drop"))
             d1, d2, d3 = st.columns(3)
             d1.metric(tr("اقتراب منخفض", "Approaching low"), tr("محتمل", "Possible") if low_score >= 2 else tr("غير واضح", "Not clear"), f"{low_score:.1f} hPa")
-            d2.metric(tr("رطوبة بحر عُمان", "Gulf of Oman humidity"), f"{oman_h:.0f}%", tr("مرتفعة", "High") if oman_h >= 70 else tr("معتدلة", "Moderate"))
+            d2.metric(tr("رطوبة بحر عُمان", "Sea of Oman humidity"), f"{oman_h:.0f}%", tr("مرتفعة", "High") if oman_h >= 70 else tr("معتدلة", "Moderate"))
             d3.metric(tr("رفع الحجر", "Hajar lift"), f"{hajar_cape:.0f}", f"{hajar_rain:.0f}%")
-            chart = drivers.groupby("place")[["humidity", "rain"]].mean().reset_index()
-            chart = chart.rename(columns={"humidity": tr("الرطوبة", "Humidity"), "rain": tr("احتمال المطر", "Rain chance")})
-            figd = px.bar(
-                chart, x="place", y=[tr("الرطوبة", "Humidity"), tr("احتمال المطر", "Rain chance")], barmode="group",
-                labels={"value": "%", "place": "", "variable": ""},
-                color_discrete_sequence=["#38bdf8", "#f87171"],
-                title=tr("الرطوبة واحتمال المطر خلال 3 أيام", "Humidity and rain chance, next 3 days"),
-            )
-            figd.update_layout(height=340, paper_bgcolor="#f8fafc", plot_bgcolor="#ffffff", font=dict(color="#102033"), legend=dict(orientation="h"))
-            st.plotly_chart(figd, use_container_width=True)
-            note = []
-            if low_score >= 2:
-                note.append(tr("الضغط ينخفض على أبوظبي أو العين، فهناك منخفض قد يقترب.", "Pressure is falling over Abu Dhabi or Al Ain, so a low may be approaching."))
-            if oman_h >= 70:
-                note.append(tr("رطوبة بحر عُمان مرتفعة، وهذا يغذي الكوس والساحل الشرقي إذا جاءت ريح شرقية.", "Gulf of Oman humidity is high, which can feed Al-Kous and the east coast if an easterly arrives."))
-            if hajar_cape >= 400 or hajar_rain >= 30:
-                note.append(tr("رفع الحجر ظاهر. راقب مسافي والذيد وحتا بعد الظهر، ولا تعمّم الزخة على كل الدولة.", "Hajar lift is showing. Watch Masafi, Al Dhaid and Hatta in the afternoon, and do not generalise the shower to the whole country."))
-            if not note:
-                note.append(tr("لا إشارة قوية الآن. النينيو يبقى خلفية الموسم، والطقس القريب هادئ في هذه العناصر الثلاثة.", "No strong signal now. ENSO remains the seasonal background, and the near-term drivers are quiet."))
-            st.info(" ".join(note))
+
+    with st.expander(tr("📖 المصادر والمنهجية", "📖 Sources and method")):
+        st.markdown(tr(
+            "- **مؤشر النينيو**: المؤشر النسبي RONI من مركز التنبؤ المناخي الأمريكي، وهو المعتمد رسمياً منذ فبراير 2026، مع المؤشر التقليدي ONI احتياطياً. القراءات الأسبوعية لمناطق نينيو الأربع من الملف wksst9120.\n"
+            "- **ثنائي القطب الهندي**: السلسلة الشهرية من NOAA PSL (HadISST)، وقيمة يومية آنية يحسبها 71wm من OISST بالفرق بين غرب المحيط الهندي وشرقه.\n"
+            "- **حرارة البحار والخريطة**: NOAA OISST v2.1 (النسخة الأولية) عبر ERDDAP، وتتأخر نحو 3 أيام. الشذوذ مقارنة بمعدل 1971–2000.\n"
+            "- **الأعاصير**: نظام GDACS العالمي للإنذار من الكوارث (بيانات JTWC).\n"
+            "- **رابط الإمارات**: أمطار ERA5 لست نقاط منذ 1980، والأرقام القياسية اليومية من ملف سجلات الدولة في المشروع.\n"
+            "- **التوقع**: طريقة التماثل التاريخي من 71wm (إحصائية بسيطة)، وليست بديلاً عن التوقعات الديناميكية الرسمية.",
+            "- **ENSO index**: NOAA CPC Relative ONI (RONI), official since February 2026, with the traditional ONI as fallback. Weekly readings for the four Niño regions from wksst9120.\n"
+            "- **Indian Ocean Dipole**: monthly series from NOAA PSL (HadISST), plus a live daily value 71wm computes from OISST (west minus east Indian Ocean).\n"
+            "- **Sea temperatures and map**: NOAA OISST v2.1 (preliminary) via ERDDAP, about 3 days behind. Anomalies vs 1971–2000.\n"
+            "- **Cyclones**: GDACS global disaster alert system (JTWC data).\n"
+            "- **UAE link**: ERA5 rainfall at six points since 1980 and the daily records file in this project.\n"
+            "- **Outlook**: 71wm historical-analog method (simple statistics), not a substitute for official dynamical forecasts.",
+        ))
 
 
 @st.cache_data(ttl=3600, show_spinner=False)

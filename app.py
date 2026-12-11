@@ -24,6 +24,8 @@ import dust as dustlib
 import forecast_ai
 import stations_ai
 import climate_ai
+import model_lab
+import assistant
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -145,6 +147,32 @@ st.markdown(
   .dust-head .dust-adv { color: #475569 !important; font-size: 16px !important; }
   .lv-badge { display: inline-block; color: #fff !important; border-radius: 999px; padding: 3px 12px; font-weight: 800; font-size: 14px !important; white-space: nowrap; }
   .dust-matrix td { min-width: 92px; }
+  /* ---------- AI lab ---------- */
+  .ask-hero { background: linear-gradient(135deg, #0b1f33, #1e3a5f); border-radius: 20px; padding: 16px 18px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; position: relative; }
+  .ask-hero * { color: #e2e8f0 !important; }
+  .ask-hero b { font-size: 19px !important; }
+  .ask-hero span { color: #93c5fd !important; font-size: 15px !important; }
+  .ask-badge { position: absolute; top: 12px; inset-inline-end: 14px; background: rgba(212,175,55,.2); border: 1px solid rgba(212,175,55,.6); border-radius: 999px; padding: 2px 12px; font-size: 13px !important; color: #f5d97a !important; }
+  .lb { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+  .lb-row { display: grid; grid-template-columns: 44px minmax(150px, 220px) 1fr 120px; align-items: center; gap: 10px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 10px 14px; }
+  .lb-row.lb-ai { background: linear-gradient(90deg, #f5f3ff, #ffffff); border-color: #ddd6fe; }
+  .lb-row.lb-71 { background: linear-gradient(90deg, #fdf6e3, #ffffff); border: 2px solid #d4af37; box-shadow: 0 8px 22px rgba(212,175,55,.25); }
+  .lb-rank { font-size: 24px !important; text-align: center; }
+  .lb-name { display: flex; flex-direction: column; }
+  .lb-name b { font-size: 16px !important; color: #102a43 !important; }
+  .lb-name small, .lb-num small { font-size: 12.5px !important; color: #64748b !important; }
+  .lb-bar { background: #f1f5f9; height: 12px; border-radius: 999px; overflow: hidden; }
+  .lb-bar i { display: block; height: 100%; border-radius: 999px; }
+  .lb-num { display: flex; flex-direction: column; text-align: end; }
+  .lb-num b { font-size: 19px !important; color: #102a43 !important; }
+  .win-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-top: 6px; }
+  .win-card { background: #fff; border: 1px solid #e2e8f0; border-top: 5px solid; border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
+  .win-card b { font-size: 14.5px !important; }
+  .win-card span { font-weight: 800; font-size: 15px !important; }
+  .win-card small { color: #64748b !important; font-size: 12.5px !important; }
+  .wt-card { background: #fff; border: 2px solid; border-radius: 16px; padding: 10px; text-align: center; display: flex; flex-direction: column; }
+  .wt-card b { font-size: 30px !important; font-weight: 800; }
+  .wt-card small, .wt-card span { font-size: 13px !important; color: #475569 !important; }
   /* ---------- ocean & climate observatory ---------- */
   .enso-hero { position: relative; overflow: hidden; border-radius: 26px; padding: 22px 24px 70px; margin: 6px 0 16px;
     background: radial-gradient(800px 300px at 15% 0%, rgba(56,189,248,.25), transparent 60%), linear-gradient(160deg, #020617 0%, #0b2545 45%, #13315c 100%);
@@ -1368,6 +1396,7 @@ try:
 except Exception:
     pass
 
+AI_CTX: Dict[str, str] = {}  # each tab's summary, used by «اسأل 71wm»
 tab1, tab2, tab4, tab5, tab_dust, tab6, tab7, tab8 = st.tabs([
     tr("🎛️ لوحة التحكم", "🎛️ Control"),
     tr("🗺️ التنبؤ", "🗺️ Forecast"),
@@ -1375,7 +1404,7 @@ tab1, tab2, tab4, tab5, tab_dust, tab6, tab7, tab8 = st.tabs([
     tr("📰 النشرة الجوية", "📰 Bulletin"),
     tr("🌪️ الغبار", "🌪️ Dust"),
     tr("🌊 النينيو", "🌊 ENSO"),
-    tr("🧮 النماذج", "🧮 Models"),
+    tr("🤖 مختبر الذكاء الاصطناعي", "🤖 AI lab"),
     tr("📚 بوابة الثقافة", "📚 Culture Portal"),
 ])
 
@@ -1732,6 +1761,7 @@ with tab2:
         fdf["Station"] = fdf["Station"].map(station_label)
         now_ts = pd.Timestamp(uae_now).floor("h")
         ai = forecast_ai.brief(fdf, now_ts, lang)
+        AI_CTX["forecast"] = ai["headline"] + "\n" + "\n".join(ai["bullets"])
 
         # ---------------- AI brief ----------------
         bullets = "".join(f"<li>{b}</li>" for b in ai["bullets"])
@@ -2055,6 +2085,7 @@ with tab4:
     else:
         local_hour = int(uae_now.hour)
         ins = stations_ai.insights(obs.dropna(subset=["temp"]), local_hour, lang)
+        AI_CTX["observations"] = ins["headline"] + "\n" + "\n".join(ins["bullets"])
         ver = ins["verification"]
 
         # ---------------- smart read ----------------
@@ -2465,6 +2496,7 @@ with tab5:
             with st.expander(f"{title}{' · ' + when if when else ''}", expanded=(i == 1)):
                 st.markdown(card, unsafe_allow_html=True)
 
+    AI_CTX["bulletin"] = "\n\n".join(texts[:2])
     if texts:
         st.download_button(
             tr("⬇️ تنزيل نص النشرة", "⬇️ Download bulletin text"),
@@ -2751,6 +2783,7 @@ with tab6:
 
     read = climate_ai.smart_read(lang, roni_now, roni_season, weekly_now, dmi_now, gulf_now, arab_now,
                                  stats, uae_now.month, active_arab)
+    AI_CTX["ocean"] = read["headline"] + "\n" + "\n".join(read["bullets"])
     st.markdown(
         f"""<div class='ai-card' dir='{side}'>
   <div class='ai-top'><span class='ai-tag'>✨ {tr('القراءة العلمية لـ 71wm', '71wm scientific read')}</span>
@@ -3110,36 +3143,6 @@ with tab6:
         ))
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def fetch_model_rain(model: str) -> Tuple[bool, Any]:
-    points = {
-        "أبوظبي": (24.45, 54.38), "دبي": (25.20, 55.27), "الشارقة": (25.35, 55.39),
-        "رأس الخيمة": (25.79, 55.94), "الفجيرة": (25.12, 56.33), "العين": (24.26, 55.61),
-        "ناهل": (24.62, 55.58), "ليوا": (23.13, 53.77), "جبل جيس": (25.95, 56.17),
-    }
-    try:
-        params = {
-            "latitude": ",".join(str(v[0]) for v in points.values()),
-            "longitude": ",".join(str(v[1]) for v in points.values()),
-            "hourly": "precipitation",
-            "models": model,
-            "forecast_days": 3,
-            "timezone": "Asia/Dubai",
-        }
-        response = om_get(om_url("forecast"), params, timeout=30)
-        if response.status_code != 200:
-            return False, f"HTTP {response.status_code}"
-        data = response.json()
-        blocks = data if isinstance(data, list) else [data]
-        rows = []
-        for name, (lat, lon), block in zip(points, points.values(), blocks):
-            rain = max(block.get("hourly", {}).get("precipitation") or [0])
-            rows.append({"place": name, "lat": lat, "lon": lon, "rain": round(rain, 1)})
-        return True, rows
-    except Exception as exc:
-        return False, str(exc)
-
-
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
 def fetch_on_this_day(month: int, day: int) -> Tuple[bool, Any]:
     spots = {
@@ -3176,80 +3179,6 @@ def fetch_on_this_day(month: int, day: int) -> Tuple[bool, Any]:
     except Exception as exc:
         return False, "تعذر الأرشيف مؤقتاً. أعد المحاولة بعد دقيقة."
 
-
-with tab7:
-    st.markdown(tr("#### اتفاق النماذج ونماذج الذكاء الاصطناعي", "#### Model agreement and AI guidance"))
-    st.caption(tr(
-        "71WM نموذج محلي للإمارات: يأخذ GFS ثم يعدّله حسب جبال الحجر، سهل العين وناهل، ساحل الخليج، ساحل عمان، وصحراء الظفرة. النسبة اتفاق هذا التعديل المحلي مع ECMWF وICON وAIFS وGraphCast، لا دقة تاريخية مضمونة.",
-        "71WM is a UAE local model: it takes GFS and adjusts it for the Hajar, the Al Ain–Nahil plain, the Gulf coast, the Oman coast and the Al Dhafra desert. The percentage is agreement with ECMWF, ICON, AIFS and GraphCast, not guaranteed historical accuracy.",
-    ))
-    model_names = {
-        "GFS": "gfs_seamless",
-        "ECMWF": "ecmwf_ifs",
-        "ICON": "icon_seamless",
-        "AIFS": "ecmwf_aifs025_single",
-        "GraphCast": "gfs_graphcast025",
-    }
-    points = {"أبوظبي": (24.45, 54.38), "دبي": (25.20, 55.27), "العين": (24.26, 55.61), "ناهل": (24.62, 55.58), "الفجيرة": (25.12, 56.33)}
-    scores = []
-    fetched = {}
-    for label, model in model_names.items():
-        ok, rows = fetch_model_rain(model) if model != "gfs_graphcast025" else fetch_model_rain(model)
-        fetched[label] = rows if ok else []
-        if not ok:
-            st.caption(tr(f"{label} غير متاح الآن.", f"{label} is unavailable now."))
-    if not df.empty:
-        wm = []
-        for place, (lat, lon) in points.items():
-            near = df[(df["Latitude"].sub(lat).abs() < 0.35) & (df["Longitude"].sub(lon).abs() < 0.35)]
-            chance = safe_max(near["Storm Probability"]) if not near.empty else 0
-            wm.append({"place": place, "lat": lat, "lon": lon, "rain": round(chance / 10, 1), "chance": int(chance)})
-        fetched["71WM"] = wm
-    available = [name for name, rows in fetched.items() if rows]
-    if len(available) >= 2:
-        places = list(points.keys())
-        table_data = {"الموقع": places}
-        for name in available:
-            col = []
-            for place in places:
-                match = next((item for item in fetched[name] if item["place"] == place), None)
-                if match:
-                    val = match.get("chance", match.get("rain", 0))
-                    col.append(f"{val:.1f}" if isinstance(val, float) else str(val))
-                else:
-                    col.append("—")
-            table_data[name] = col
-        # Agreement column
-        agreements = []
-        for place in places:
-            vals = []
-            for name in available:
-                match = next((item for item in fetched[name] if item["place"] == place), None)
-                if match:
-                    v = match.get("chance", match.get("rain", 0))
-                    vals.append(v)
-            wet = sum(1 for v in vals if (v >= 40 if isinstance(v, int) else v >= 0.5))
-            agreements.append(int(round(100 * max(wet, len(vals) - wet) / max(len(vals), 1))))
-        table_data["اتفاق %"] = agreements
-        st.dataframe(pd.DataFrame(table_data), use_container_width=True, hide_index=True)
-        mean_agreement = int(round(sum(agreements) / len(agreements))) if agreements else 0
-        st.metric(tr("اتفاق النماذج على الدولة", "National model agreement"), f"{mean_agreement}%")
-        fig = go.Figure()
-        colors = {"71WM": "#22c55e", "GFS": "#f87171", "ECMWF": "#38bdf8", "ICON": "#fb923c", "AIFS": "#d4af37", "GraphCast": "#c4b5fd"}
-        offsets = {"71WM": -0.28, "GFS": -0.16, "ECMWF": -0.04, "ICON": 0.08, "AIFS": 0.18, "GraphCast": 0.28}
-        for name in available:
-            frame = pd.DataFrame(fetched[name])
-            fig.add_trace(go.Scattermapbox(
-                lat=frame["lat"], lon=frame["lon"] + offsets.get(name, 0),
-                mode="markers+text", text=frame["chance"] if "chance" in frame else frame["rain"], name=name,
-                marker=dict(size=frame["rain"] + 12, color=colors.get(name, "#fff")),
-            ))
-        fig.update_layout(mapbox_style="open-street-map", mapbox_center=dict(lat=24.4, lon=54.6), mapbox_zoom=6, height=520, margin=dict(l=0, r=0, t=30, b=0), paper_bgcolor="rgba(0,0,0,0)", font=dict(color="#e7eef8"), legend=dict(orientation="h"))
-        st.plotly_chart(fig, use_container_width=True)
-        st.info(tr("إذا زاد الاتفاق عن 80% فالحالة أوضح. إذا نزل عن 60% فالنماذج مختلفة ولا يُرفع تحذير من رقم واحد.", "Above 80% the signal is clearer. Below 60% the models disagree and one number should not raise a warning."))
-    else:
-        st.warning(tr("تعذر جلب نموذجين على الأقل.", "At least two models could not be fetched."))
-    st.caption(tr("تحليل الغبار المفصّل في تبويب «الغبار».", "Detailed dust analysis is in the Dust tab."))
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_dust_grid() -> Tuple[bool, Any]:
@@ -3326,6 +3255,7 @@ with tab_dust:
 
         # --- headline -------------------------------------------------------
         lv48, head = dustlib.headline(grid, now_ts, lang)
+        AI_CTX["dust"] = head
         st.markdown(
             f"<div class='dust-head' style='border-color:{dustlib.level_color(lv48)}'>"
             f"<span class='lv-badge' style='background:{dustlib.level_color(lv48)}'>{dustlib.level_name(lv48, lang)}</span>"
@@ -3477,6 +3407,316 @@ with tab_dust:
             "Visibility is a rough estimate from dust concentration (D'Almeida 1986) and may differ from observations. "
             "Dust counts as 'raised locally' when gusts exceed 35 km/h at the peak.",
         ))
+
+
+LAB_CODES = list(model_lab.AIRPORTS)
+
+
+@st.cache_data(ttl=3 * 3600, show_spinner=False)
+def fetch_lab_obs() -> Tuple[bool, Any]:
+    """Routine METAR for the 8 airports, last 32 days (Iowa Environmental Mesonet)."""
+    end = utc_now() + timedelta(hours=1)
+    start = end - timedelta(days=32)
+    params = [("station", c) for c in LAB_CODES] + [
+        ("data", "tmpf"), ("data", "dwpf"), ("data", "sknt"),
+        ("sts", start.strftime("%Y-%m-%dT%H:00Z")), ("ets", end.strftime("%Y-%m-%dT%H:00Z")),
+        ("tz", "Etc/UTC"), ("format", "onlycomma"), ("latlon", "no"), ("missing", "M"),
+        ("report_type", "3"), ("report_type", "4"),
+    ]
+    try:
+        r = requests.get("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py", params=params, timeout=60)
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        df = model_lab.parse_iem(r.text)
+        return (True, df) if not df.empty else (False, "empty")
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _lab_points() -> Tuple[str, str]:
+    return (",".join(str(model_lab.AIRPORTS[c][2]) for c in LAB_CODES),
+            ",".join(str(model_lab.AIRPORTS[c][3]) for c in LAB_CODES))
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def fetch_lab_previous(model: str) -> Tuple[bool, Any]:
+    """What each model predicted 24 h earlier, for the last 31 days."""
+    lats, lons = _lab_points()
+    hourly = ",".join(f"{v}_previous_day1" for v in model_lab.VARS.values())
+    try:
+        r = requests.get("https://previous-runs-api.open-meteo.com/v1/forecast", params={
+            "latitude": lats, "longitude": lons, "hourly": hourly, "models": model,
+            "past_days": 31, "forecast_days": 1, "timezone": "GMT",
+        }, timeout=60)
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        blocks = r.json()
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        df = model_lab.parse_open_meteo(blocks, LAB_CODES, "_previous_day1")
+        return (True, df) if not df.empty and df["temp"].notna().any() else (False, "empty")
+    except Exception as exc:
+        return False, str(exc)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_lab_now(model: str) -> Tuple[bool, Any]:
+    lats, lons = _lab_points()
+    try:
+        r = om_get(om_url("forecast"), {
+            "latitude": lats, "longitude": lons, "hourly": ",".join(model_lab.VARS.values()),
+            "models": model, "forecast_days": 3, "timezone": "GMT",
+        }, timeout=40)
+        if r.status_code != 200:
+            return False, f"HTTP {r.status_code}"
+        blocks = r.json()
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        return True, model_lab.parse_open_meteo(blocks, LAB_CODES)
+    except Exception as exc:
+        return False, str(exc)
+
+
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
+def ask_llm_cached(question: str, context: str, model: str) -> Tuple[bool, str]:
+    return assistant.ask_claude(question, context, os.getenv("ANTHROPIC_API_KEY", ""), model)
+
+
+with tab7:
+    st.markdown(
+        f"<div class='sec-title'><span>🤖</span>{tr('مختبر الذكاء الاصطناعي للطقس', 'AI weather lab')}</div>"
+        f"<div class='sec-sub'>{tr('نقيس كل يوم دقة نماذج الذكاء الاصطناعي والنماذج الفيزيائية على مطارات الدولة، ونبني منها توقعاً يتعلم ذاتياً، ونجيب عن أسئلتك من بيانات الموقع.', 'Every day we score AI and physics models against UAE airports, build a self-learning forecast from them, and answer your questions from the site data.')}</div>",
+        unsafe_allow_html=True,
+    )
+    ask_tab, race_tab, learn_tab = st.tabs([
+        tr("💬 اسأل 71wm", "💬 Ask 71wm"), tr("🏆 سباق النماذج", "🏆 Model race"), tr("🧠 التوقع ذاتي التعلم", "🧠 Self-learning forecast"),
+    ])
+
+    # ===================== lab data (shared by race and learning) =====================
+    with st.spinner(tr("يحسب 71wm دقة النماذج...", "71wm is scoring the models...")):
+        ok_obs, lab_obs = fetch_lab_obs()
+        prev = {m: fetch_lab_previous(m) for m in model_lab.MODELS}
+    prev_ok = {m: d for m, (ok_, d) in prev.items() if ok_}
+    models_ok = list(prev_ok)
+    lab_var_labels = {"temp": tr("الحرارة", "Temperature"), "dew": tr("نقطة الندى", "Dew point"), "wind": tr("سرعة الرياح", "Wind speed")}
+    lab_units = {"temp": "°", "dew": "°", "wind": tr(" كم/س", " km/h")}
+
+    def lab_tables(var: str):
+        if not ok_obs or len(models_ok) < 2:
+            return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), None
+        p = model_lab.pair(lab_obs, prev_ok, var)
+        if p.empty:
+            return p, pd.DataFrame(), pd.DataFrame(), None
+        sc = model_lab.scores(p, models_ok)
+        wf = model_lab.walk_forward(p, models_ok)
+        bmae = float((wf["blend"] - wf["obs"]).abs().mean()) if not wf.empty else None
+        return p, sc, wf, bmae
+
+    p_t, sc_t, wf_t, bmae_t = lab_tables("temp")
+    if not sc_t.empty:
+        lab_sum = model_lab.lab_summary(sc_t, bmae_t, lang)
+        AI_CTX["models"] = lab_sum["headline"] + "\n" + "\n".join(lab_sum["bullets"])
+
+    # ===================== Ask 71wm =====================
+    with ask_tab:
+        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        llm_model = os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+        st.markdown(
+            f"<div class='ask-hero' dir='{side}'><div class='ask-badge'>{'✨ Claude' if api_key else tr('⚙️ محرك القواعد', '⚙️ Rules engine')}</div>"
+            f"<b>{tr('اسأل عن أي مكان وأي وقت وأي نشاط في الأيام الخمسة القادمة', 'Ask about any place, time and activity in the next five days')}</b>"
+            f"<span>{tr('مثل: هل البحر مناسب في دبا صباح السبت؟ · هل فيه ضباب على طريق العين بكرة الفجر؟', 'e.g. Can I take the boat out in Dibba on Saturday morning? · Any fog on the Al Ain road tomorrow at dawn?')}</span></div>",
+            unsafe_allow_html=True,
+        )
+        examples = [
+            tr("هل البحر مناسب في دبا صباح السبت؟", "Is the sea OK in Dibba on Saturday morning?"),
+            tr("ابي اطلع بر في ليوا بكره", "Desert camping in Liwa tomorrow?"),
+            tr("هل فيه ضباب على طريق العين بكرة الفجر؟", "Fog on the Al Ain road tomorrow at dawn?"),
+            tr("كيف الجو في جبل جيس يوم الجمعة؟", "Weather on Jebel Jais on Friday?"),
+            tr("ودي امشي في دبي باجر", "A walk in Dubai tomorrow?"),
+            tr("هل الجو مناسب لحفل في الفجيرة مساء؟", "An outdoor event in Fujairah this evening?"),
+        ]
+        ex_cols = st.columns(3)
+        for i, ex in enumerate(examples):
+            if ex_cols[i % 3].button(ex, key=f"ask_ex_{i}", use_container_width=True):
+                st.session_state["ask_pending"] = ex
+        with st.form("ask_form", clear_on_submit=True):
+            q_in = st.text_input(tr("سؤالك", "Your question"), placeholder=tr("اكتب سؤالك هنا...", "Type your question..."),
+                                 label_visibility="collapsed")
+            use_llm = st.toggle(tr("إجابة محادثة بالذكاء الاصطناعي (Claude)", "Conversational answer (Claude)"),
+                                value=bool(api_key), disabled=not api_key)
+            sent = st.form_submit_button(tr("اسأل 71wm", "Ask 71wm"), use_container_width=True)
+        question = (q_in.strip() if sent and q_in else "") or st.session_state.pop("ask_pending", "")
+        history = st.session_state.setdefault("ask_history", [])
+        if question:
+            if df.empty:
+                history.append((question, tr("لا تتوفر بيانات التنبؤ الآن.", "Forecast data is unavailable right now."), "—"))
+            else:
+                ts_map = dict(zip(timeline_str, timeline))
+                adf = df.assign(TS=pd.to_datetime(df["Time"].map(ts_map))).dropna(subset=["TS"])
+                m_ok, m_data = fetch_marine()
+                q_lang = "en" if re.fullmatch(r"[\x00-\x7F]+", question) else "ar"
+                rule = assistant.answer_rules(question, adf, STATION_AR, m_data if m_ok else None,
+                                              pd.Timestamp(uae_now).floor("h"), q_lang)
+                mode = tr("محرك القواعد", "Rules engine")
+                answer = rule["text"]
+                count = st.session_state.get("ask_llm_count", 0)
+                if use_llm and api_key and count < 15:
+                    labels = {"bulletin": "النشرة الجوية", "forecast": "مركز التنبؤ الذكي", "observations": "الرصد الحالي",
+                              "dust": "الغبار", "ocean": "المحيطات والمناخ", "models": "مختبر النماذج"}
+                    ctx = assistant.build_context(rule, {labels[k]: v for k, v in AI_CTX.items() if k in labels})
+                    ctx = f"وقت الإصدار: {uae_now:%Y-%m-%d %H:%M} بتوقيت الإمارات\n\n" + ctx
+                    ok_l, txt = ask_llm_cached(question, ctx, llm_model)
+                    if ok_l:
+                        answer, mode = txt, "Claude"
+                        st.session_state["ask_llm_count"] = count + 1
+                    else:
+                        mode = tr("محرك القواعد (تعذر الاتصال بـ Claude)", "Rules engine (Claude unavailable)")
+                history.append((question, answer, mode))
+        for q_, a_, m_ in reversed(history[-8:]):
+            with st.chat_message("user"):
+                st.markdown(q_)
+            with st.chat_message("assistant", avatar="🌤️"):
+                st.markdown(a_)
+                st.caption(m_)
+        if history and st.button(tr("مسح المحادثة", "Clear conversation"), key="ask_clear"):
+            st.session_state["ask_history"] = []
+            st.rerun()
+        st.caption(tr(
+            "الإجابات مبنية على توقعات الموقع للأيام الخمسة القادمة وليست تحذيرات رسمية. "
+            + ("" if api_key else "لتفعيل الإجابات الحوارية أضف المتغير ANTHROPIC_API_KEY في إعدادات الخادم."),
+            "Answers come from the site's five-day forecast and are not official warnings. "
+            + ("" if api_key else "To enable conversational answers, set ANTHROPIC_API_KEY on the server."),
+        ))
+
+    # ===================== Model race =====================
+    with race_tab:
+        if sc_t.empty:
+            st.info(tr(
+                "بيانات السباق غير متاحة الآن (أرشيف الرصد أو التوقعات السابقة). " + (f"الرصد: {lab_obs}" if not ok_obs else ""),
+                "Race data unavailable now (observation archive or past forecasts). " + (f"Obs: {lab_obs}" if not ok_obs else ""),
+            ))
+        else:
+            var_pick = st.radio(tr("المتغير", "Variable"), list(lab_var_labels.values()), horizontal=True, key="lab_var",
+                                label_visibility="collapsed")
+            var = [k for k, v in lab_var_labels.items() if v == var_pick][0]
+            p_v, sc_v, wf_v, bmae_v = (p_t, sc_t, wf_t, bmae_t) if var == "temp" else lab_tables(var)
+            unit = lab_units[var]
+            summary = model_lab.lab_summary(sc_v, bmae_v, lang) if var == "temp" else None
+            if summary:
+                st.markdown(
+                    f"<div class='ai-card' dir='{side}'><div class='ai-top'><span class='ai-tag'>🏆 {tr('نتيجة السباق', 'Race result')}</span>"
+                    f"<span class='ai-conf' style='background:#7c3aed'>{len(set(p_v['station']))} {tr('مطارات', 'airports')} · {p_v['time'].dt.normalize().nunique()} {tr('يوماً', 'days')}</span></div>"
+                    f"<p class='ai-head'>{summary['headline']}</p><ul>{''.join(f'<li>{b}</li>' for b in summary['bullets'])}</ul></div>",
+                    unsafe_allow_html=True,
+                )
+            rows = sc_v.to_dict("records")
+            if bmae_v is not None and not wf_v.empty:
+                e = wf_v["blend"] - wf_v["obs"]
+                rows.append({"model": "71wm", "mae": bmae_v, "bias": float(e.mean()), "rmse": float(np.sqrt((e ** 2).mean())), "n": int(e.size)})
+            rows = sorted(rows, key=lambda r: r["mae"])
+            medals = ["🥇", "🥈", "🥉"]
+            worst = max(r["mae"] for r in rows) or 1
+            board = ""
+            for i, r in enumerate(rows):
+                if r["model"] == "71wm":
+                    name, kind, colr, cls = tr("توقع 71wm ذاتي التعلم", "71wm self-learning"), tr("🧠 تعلّم آلي", "🧠 Machine learning"), "#d4af37", " lb-71"
+                else:
+                    name, k, colr = model_lab.MODELS[r["model"]]
+                    kind, cls = (tr("🤖 ذكاء اصطناعي", "🤖 AI model"), " lb-ai") if k == "ai" else (tr("⚙️ فيزيائي", "⚙️ Physics"), "")
+                board += (
+                    f"<div class='lb-row{cls}'><span class='lb-rank'>{medals[i] if i < 3 else i + 1}</span>"
+                    f"<div class='lb-name'><b>{name}</b><small>{kind}</small></div>"
+                    f"<div class='lb-bar'><i style='width:{r['mae'] / worst * 100:.0f}%;background:{colr}'></i></div>"
+                    f"<div class='lb-num'><b dir='ltr'>{r['mae']:.2f}{unit}</b><small>{tr('انحياز', 'bias')} <bdi>{r['bias']:+.2f}</bdi></small></div></div>"
+                )
+            st.markdown(f"<div class='lb' dir='{side}'>{board}</div>", unsafe_allow_html=True)
+            st.caption(tr(
+                f"متوسط الخطأ المطلق في توقع {var_pick} قبل 24 ساعة، مقارنةً بالرصد الفعلي في الساعات 00 و06 و12 و18 بالتوقيت العالمي. الأقصر أفضل. صف 71wm محسوب على أيام لم يتعلم منها.",
+                f"Mean absolute error of the 24-hour {var_pick.lower()} forecast against observations at 00, 06, 12 and 18 UTC. Shorter is better. The 71wm row is scored on days it did not train on.",
+            ))
+            dm = model_lab.daily_mae(p_v, models_ok)
+            if not wf_v.empty:
+                dm["71wm"] = (wf_v["blend"] - wf_v["obs"]).abs().groupby(wf_v["time"].dt.normalize()).mean()
+            fig = go.Figure()
+            for col in dm.columns:
+                label, _, colr = model_lab.MODELS.get(col, (tr("توقع 71wm", "71wm"), "", "#d4af37"))
+                fig.add_trace(go.Scatter(x=dm.index, y=dm[col], name=label, mode="lines+markers",
+                                         line=dict(color=colr, width=4 if col == "71wm" else 2, dash="solid" if col in ("71wm", "ecmwf_aifs025_single") else "dot")))
+            fig.update_layout(height=380, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                              yaxis=dict(title=tr("الخطأ اليومي", "Daily error") + unit, gridcolor="#eef2f7"),
+                              legend=dict(orientation="h", y=-0.18), hovermode="x unified", font=dict(size=13))
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            win = model_lab.station_winners(p_v, models_ok)
+            if not win.empty:
+                cells = ""
+                for _, r in win.iterrows():
+                    nm_ar, nm_en, _, _ = model_lab.AIRPORTS[r["station"]]
+                    label, k, colr = model_lab.MODELS[r["best"]]
+                    cells += (f"<div class='win-card' style='border-top-color:{colr}'><b>{nm_ar if lang == 'ar' else nm_en}</b>"
+                              f"<span style='color:{colr}'>{'🤖 ' if k == 'ai' else ''}{label}</span>"
+                              f"<small dir='ltr'>{r['mae_' + r['best']]:.2f}{unit}</small></div>")
+                st.markdown(f"<div class='bl-label'>{tr('الأدق في كل مطار', 'Best model at each airport')}</div><div class='win-grid' dir='{side}'>{cells}</div>",
+                            unsafe_allow_html=True)
+
+    # ===================== Self-learning forecast =====================
+    with learn_tab:
+        if p_t.empty:
+            st.info(tr("يحتاج التوقع ذاتي التعلم إلى بيانات السباق، وهي غير متاحة الآن.", "The self-learning forecast needs the race data, which is unavailable now."))
+        else:
+            weights = model_lab.current_weights(p_t, models_ok)
+            now_fc = {m: d for m, (ok_, d) in ((m, fetch_lab_now(m)) for m in models_ok) if ok_}
+            blend = model_lab.blend_forecast(now_fc, weights, "temp")
+            names_lab = {c: (v[0] if lang == "ar" else v[1]) for c, v in model_lab.AIRPORTS.items()}
+            ap = st.selectbox(tr("المطار", "Airport"), LAB_CODES, format_func=lambda c: names_lab[c], key="lab_ap")
+            w, b = weights.get(ap) or weights.get("_all") or ({}, {})
+            wcols = st.columns(max(1, len(w)))
+            for col_, (m, wv) in zip(wcols, sorted(w.items(), key=lambda x: -x[1])):
+                label, k, colr = model_lab.MODELS[m]
+                col_.markdown(
+                    f"<div class='wt-card' style='border-color:{colr}'><small>{'🤖 ' if k == 'ai' else ''}{label}</small>"
+                    f"<b style='color:{colr}'>{wv * 100:.0f}%</b><span>{tr('تصحيح', 'correction')} <bdi>{-b.get(m, 0):+.1f}°</bdi></span></div>",
+                    unsafe_allow_html=True,
+                )
+            st.caption(tr("وزن كل نموذج في توقع 71wm لهذا المطار، تعلّمه من آخر 14 يوماً، مع التصحيح الذي يُطبّق على انحيازه.",
+                          "Each model's weight in the 71wm forecast for this airport, learned from the last 14 days, and the bias correction applied."))
+            fig = go.Figure()
+            for m, d in now_fc.items():
+                part = d[d["station"] == ap]
+                label, k, colr = model_lab.MODELS[m]
+                fig.add_trace(go.Scatter(x=part["time"] + pd.Timedelta(hours=4), y=part["temp"], name=label, mode="lines",
+                                         line=dict(color=colr, width=1.6, dash="dot")))
+            bp = blend[blend["station"] == ap] if not blend.empty else pd.DataFrame()
+            if not bp.empty:
+                fig.add_trace(go.Scatter(x=bp["time"] + pd.Timedelta(hours=4), y=bp["blend"], name=tr("توقع 71wm ذاتي التعلم", "71wm self-learning"),
+                                         mode="lines", line=dict(color="#d4af37", width=5)))
+            recent_obs = lab_obs[(lab_obs["station"] == ap) & (lab_obs["time"] >= lab_obs["time"].max() - pd.Timedelta(hours=36))] if ok_obs else pd.DataFrame()
+            if not recent_obs.empty:
+                fig.add_trace(go.Scatter(x=recent_obs["time"] + pd.Timedelta(hours=4), y=recent_obs["temp"], name=tr("الرصد الفعلي", "Observed"),
+                                         mode="markers", marker=dict(color="#0f172a", size=6)))
+            fig.add_vline(x=pd.Timestamp(uae_now), line_dash="dot", line_color="#334155")
+            fig.update_layout(height=430, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
+                              yaxis=dict(title="°C", gridcolor="#eef2f7"), xaxis=dict(title=tr("بتوقيت الإمارات", "UAE time")),
+                              legend=dict(orientation="h", y=-0.2), hovermode="x unified", font=dict(size=13))
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            if not bp.empty:
+                nxt = bp[(bp["time"] + pd.Timedelta(hours=4)).dt.normalize() == pd.Timestamp(uae_now).normalize() + pd.Timedelta(days=1)]
+                if not nxt.empty:
+                    st.markdown(
+                        f"<div class='bl-box' dir='{side}'><p>🧠 <b>{tr('توقع 71wm للغد في', '71wm forecast for tomorrow at')} {names_lab[ap]}:</b> "
+                        f"{tr('العظمى', 'max')} <b>{nxt['blend'].max():.1f}°</b> · {tr('الصغرى', 'min')} <b>{nxt['blend'].min():.1f}°</b></p></div>",
+                        unsafe_allow_html=True,
+                    )
+        with st.expander(tr("كيف يتعلم توقع 71wm؟", "How does the 71wm forecast learn?")):
+            st.markdown(tr(
+                "1. **الحَكَم**: تقارير METAR الفعلية لثمانية مطارات من أرشيف Iowa Environmental Mesonet.\n"
+                "2. **المتسابقون**: ما توقعه كل نموذج قبل 24 ساعة من وقت الرصد (Open-Meteo Previous Runs API): نموذج الذكاء الاصطناعي AIFS من المركز الأوروبي، ونماذجه الفيزيائية IFS، وGFS الأمريكي، وICON الألماني.\n"
+                "3. **المقارنة** في الساعات 00 و06 و12 و18 بالتوقيت العالمي، لأن AIFS يصدر كل 6 ساعات، فتكون المقارنة عادلة.\n"
+                "4. **التعلم**: لكل مطار يُحسب انحياز كل نموذج خلال آخر 14 يوماً ويُصحَّح، ثم يُعطى وزناً يتناسب عكسياً مع مربع خطئه بعد التصحيح، مع تقريب الأوزان قليلاً نحو التساوي حتى لا يسيطر نموذج بسبب أسبوع محظوظ.\n"
+                "5. **الاختبار العادل**: يُقيَّم توقع 71wm في كل يوم بأوزان تعلمها من الأيام السابقة فقط، فلا يرى اليوم الذي يُختبر عليه.",
+                "1. **Referee**: actual METAR reports at eight airports from the Iowa Environmental Mesonet archive.\n"
+                "2. **Contestants**: what each model predicted 24 h before the observation (Open-Meteo Previous Runs API): ECMWF's AI model AIFS, ECMWF IFS, NOAA GFS and DWD ICON.\n"
+                "3. **Comparison** at 00, 06, 12 and 18 UTC, since AIFS is 6-hourly, to keep it fair.\n"
+                "4. **Learning**: for each airport, each model's bias over the last 14 days is removed, then it is weighted by the inverse of its squared error, nudged slightly towards equal weights so one lucky week does not dominate.\n"
+                "5. **Fair test**: each day's 71wm forecast uses weights learned only from earlier days, so it never sees the day it is scored on.",
+            ))
 
 
 with tab8:

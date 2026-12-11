@@ -4474,7 +4474,8 @@ for(let i=0;i<n;i++){{const d=document.createElement('div');d.className='p';
                     st.markdown(f"<div class='ai-card' dir='{_dir}' style='text-align:{_align};line-height:1.9'>{_esc(txt_).replace(chr(10), '<br>')}</div>",
                                 unsafe_allow_html=True)
                 else:
-                    st.warning(tr("تعذر الاتصال بـ Claude: ", "Could not reach Claude: ") + txt_)
+                    ask_tutor_cached.clear()  # do not cache failures
+                    st.warning(tr("تعذر الحصول على شرح من Claude: ", "Could not get an explanation from Claude: ") + txt_)
             else:
                 kid = {"أطفال": 0, "Kids": 0, "طلاب": 1, "Students": 1}.get(level, 2)
                 simple = [F("def"), F("how"), F("uae")]
@@ -4966,7 +4967,8 @@ h3{{margin:0 0 10px;color:#0f172a;font-size:20px}}
                     st.markdown(f"<div class='ai-card' dir='{_dir}' style='text-align:{_align};line-height:1.9'>🎓 {_esc(txt_).replace(chr(10), '<br>')}</div>",
                                 unsafe_allow_html=True)
                 else:
-                    st.warning(tr("تعذر الاتصال بـ Claude: ", "Could not reach Claude: ") + txt_)
+                    ask_tutor_cached.clear()  # do not cache failures
+                    st.warning(tr("تعذر الحصول على شرح من Claude: ", "Could not get an explanation from Claude: ") + txt_)
             else:
                 words = [w for w in re.split(r"\W+", q_.lower()) if len(w) > 2]
                 best = max(_ITEMS, key=lambda it: sum(w in (it["ar"] + it["body_ar"] + it["en"] + it["body_en"]).lower() for w in words))

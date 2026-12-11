@@ -464,32 +464,58 @@ def explain_error(status: int, body: str) -> str:
     return f"خطأ {status}."
 
 
+def _extract_text(data: dict) -> str:
+    """Join every text block (ignoring thinking/tool blocks)."""
+    out = []
+    for blk in data.get("content") or []:
+        if isinstance(blk, dict) and blk.get("type") == "text" and isinstance(blk.get("text"), str):
+            out.append(blk["text"])
+    return "".join(out).strip()
+
+
 def ask_claude(question: str, context: str, api_key: str, model: str = "claude-haiku-5-5",
-               timeout: int = 40, workspace_id: str = "", system: str = "",
+               timeout: int = 60, workspace_id: str = "", system: str = "",
                max_tokens: int = 700) -> Tuple[bool, str]:
     headers = {"x-api-key": api_key.strip(), "anthropic-version": "2023-06-01", "content-type": "application/json"}
     if workspace_id.strip():
         headers["anthropic-workspace-id"] = workspace_id.strip()
-    tried = []
+    messages = [{"role": "user", "content": f"<data>\n{context}\n</data>\n\nالسؤال: {question}"}]
+    tried, notes = [], []
     for m in [model] + [x for x in FALLBACK_MODELS if x != model]:
         tried.append(m)
-        try:
-            r = requests.post(
-                "https://api.anthropic.com/v1/messages", headers=headers,
-                json={
-                    "model": m, "max_tokens": max_tokens, "system": system or SYSTEM_AR,
-                    "messages": [{"role": "user", "content": f"<data>\n{context}\n</data>\n\nالسؤال: {question}"}],
-                },
-                timeout=timeout,
-            )
-        except Exception:
-            return False, explain_error(0, "")
+        # newer models may spend part of the budget reasoning before writing, so give room and retry bigger once
+        for budget in (max(max_tokens, 1500), 4000):
+            try:
+                r = requests.post("https://api.anthropic.com/v1/messages", headers=headers, timeout=timeout,
+                                  json={"model": m, "max_tokens": budget, "system": system or SYSTEM_AR,
+                                        "messages": messages})
+            except Exception:
+                return False, explain_error(0, "")
+            if r.status_code != 200:
+                break
+            try:
+                data = r.json()
+            except Exception:
+                notes.append(f"{m}: رد غير مفهوم")
+                break
+            text = _extract_text(data)
+            if text:
+                return True, text
+            stop = data.get("stop_reason") or "?"
+            kinds = ",".join(sorted({str(b.get("type")) for b in data.get("content") or [] if isinstance(b, dict)})) or "لا شيء"
+            notes.append(f"{m}: stop={stop}, blocks={kinds}")
+            if stop == "refusal":
+                return False, "اعتذر Claude عن الإجابة على هذا الطلب."
+            if stop != "max_tokens":
+                break  # a bigger budget will not help; try the next model
+        else:
+            continue
         if r.status_code == 200:
-            blocks = r.json().get("content") or []
-            text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
-            return (True, text) if text else (False, "إجابة فارغة من Claude.")
+            continue
         body = r.text[:400]
         if r.status_code == 404 or ("not_found" in body and "model" in body.lower()):
             continue  # try the next model name
         return False, explain_error(r.status_code, body) + f" (HTTP {r.status_code})"
+    if notes:
+        return False, "إجابة فارغة من Claude (" + " | ".join(notes) + ")."
     return False, explain_error(404, "") + " جُرّبت: " + "، ".join(tried)

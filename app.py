@@ -28,6 +28,7 @@ import model_lab
 import assistant
 import learner
 import culture
+import dashboard_ai
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -1751,32 +1752,57 @@ def fetch_wave_points() -> pd.DataFrame:
 
 
 with tab1:
-    if alerts:
-        st.markdown(
-            "<div style='background:#7F1D1D;border:1px solid #FCA5A5;border-radius:14px;padding:14px 16px;margin:10px 0 16px;'><b style='color:#FEE2E2;'>"
-            + tr("التحذيرات", "Warnings")
-            + "</b>"
-            + "".join(f"<p style='color:#FEE2E2;margin:8px 0;font-size:18px;'>{line}</p>" for line in alerts)
-            + "</div>",
-            unsafe_allow_html=True,
-        )
-    else:
-        st.info(tr("لا تحذيرات ضمن مهلة النشر: 6 ساعات للغبار والرياح والمطر والبحر، و3 ساعات للعواصف والضباب.", "No warnings inside the lead window: 6 hours for dust, wind, rain and sea, 3 hours for storms and fog."))
+    from html import escape as _e1
+    _ar1 = lang == "ar"
+    _dir1 = "rtl" if _ar1 else "ltr"
+    _al1 = "right" if _ar1 else "left"
+    _now1 = pd.Timestamp(uae_now).floor("h")
+    _sea_df = fetch_wave_points()
+    _wave_max = float(_sea_df["Wave"].max()) if not _sea_df.empty else None
+    _dec = dashboard_ai.decisions(df, _now1, lang, station_label, _wave_max) if not df.empty else []
+    _score, _score_col = dashboard_ai.overall_score(_dec)
+    _nat = dashboard_ai.national_now(df, _now1, station_label) if not df.empty else {}
+    try:
+        _brief = forecast_ai.brief(df, _now1, lang) if not df.empty else None
+    except Exception:
+        _brief = None
 
-    # Extended weather situation (separate from short-term warnings)
+    # ---------------- warnings + extended situation ----------------
+    st.markdown(f"""<style>
+.cc-alert{{direction:{_dir1};text-align:{_al1};border-radius:20px;padding:14px 18px;margin:6px 0 14px;position:relative;overflow:hidden}}
+.cc-alert.red{{background:linear-gradient(120deg,#450a0a,#7f1d1d 60%,#991b1b);border:1px solid #fca5a5;box-shadow:0 14px 34px rgba(127,29,29,.35)}}
+.cc-alert.ok{{background:linear-gradient(120deg,#ecfdf5,#f0fdf4);border:1px solid #86efac;padding:10px 16px}}
+.cc-alert.sit{{background:linear-gradient(120deg,#1e1b4b,#312e81 70%,#1e3a8a);border:1px solid #a5b4fc;box-shadow:0 14px 34px rgba(49,46,129,.3)}}
+.cc-alert .hd{{display:flex;align-items:center;gap:10px;font-weight:900;font-size:18px}}
+.cc-alert.red *, .cc-alert.sit *{{color:#fff !important}}
+.cc-alert.ok *{{color:#14532d !important;font-weight:700}}
+.cc-alert p{{margin:8px 0 0;font-size:16.5px;line-height:1.7}}
+.cc-alert .nt{{font-size:13px;opacity:.75;margin-top:8px}}
+.cc-ping{{width:12px;height:12px;border-radius:50%;background:#fecaca;animation:ccPing 1.4s infinite}}
+.cc-alert.ok .cc-ping{{background:#22c55e;animation:ccPingG 1.8s infinite}}
+@keyframes ccPing{{0%{{box-shadow:0 0 0 0 rgba(254,202,202,.9)}}100%{{box-shadow:0 0 0 14px rgba(254,202,202,0)}}}}
+@keyframes ccPingG{{0%{{box-shadow:0 0 0 0 rgba(34,197,94,.7)}}100%{{box-shadow:0 0 0 12px rgba(34,197,94,0)}}}}
+.cc-alert.red:after{{content:'';position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.08) 50%,transparent 70%);animation:ccShine 3.5s infinite}}
+@keyframes ccShine{{from{{transform:translateX(-100%)}}to{{transform:translateX(100%)}}}}
+</style>""", unsafe_allow_html=True)
+    if alerts:
+        st.markdown(f"<div class='cc-alert red'><div class='hd'><span class='cc-ping'></span>⚠️ {tr('التحذيرات النشطة', 'Active warnings')} "
+                    f"<span style='margin-inline-start:auto;font-size:13px;background:rgba(255,255,255,.15);padding:3px 10px;border-radius:99px'>{len(alerts)}</span></div>"
+                    + "".join(f"<p>{line}</p>" for line in alerts) + "</div>", unsafe_allow_html=True)
+    else:
+        st.markdown(f"<div class='cc-alert ok'><div class='hd' style='font-size:15px'><span class='cc-ping'></span>"
+                    f"{tr('لا تحذيرات ضمن مهلة النشر (6 ساعات للغبار والرياح والمطر والبحر، و3 ساعات للعواصف والضباب).', 'No warnings inside the lead window (6 h for dust, wind, rain and sea; 3 h for storms and fog).')}</div></div>",
+                    unsafe_allow_html=True)
+
     if not df.empty and "Storm Probability" in df.columns:
         long_window = df[df["Time"].isin(timeline_str[:48])]
-        east_storm = safe_max(long_window[long_window["Sector"] == "الجبال الشرقية"]["Storm Probability"]) if "الجبال الشرقية" in long_window["Sector"].values else 0
-        # Only show extended situation for significant multi-day events (not ordinary daily activity)
-        # Detect any strong persistent weather situation (storms, dust, rain, fog)
         storm_max = safe_max(long_window["Storm Probability"])
         shamal_max = safe_max(long_window["Shamal Index"])
         rain_max = safe_max(long_window["Drizzle Prob"])
         fog_max = safe_max(long_window["Fog Probability"])
         strong = max(storm_max, shamal_max, rain_max, fog_max) >= 70
-        persistent = long_window[["Storm Probability","Shamal Index","Drizzle Prob","Fog Probability"]].max(axis=1).mean() >= 35
+        persistent = long_window[["Storm Probability", "Shamal Index", "Drizzle Prob", "Fog Probability"]].max(axis=1).mean() >= 35
         if strong and persistent and "Region" in long_window:
-            # Describe only what the model table shows: which hazards, where, and when
             hazards = [
                 ("Storm Probability", tr("أمطار رعدية", "thundery rain")),
                 ("Drizzle Prob", tr("أمطار", "rain")),
@@ -1795,76 +1821,370 @@ with tab1:
                     f"{label} على {bulletin.places(regions, 'ar')} (حتى {safe_max(hits[col]):.0f}٪، تبدأ نحو {first})",
                     f"{label} over {bulletin.places(regions, 'en')} (up to {safe_max(hits[col]):.0f}%, from about {first})",
                 ))
-            body = tr(
-                "تشير النماذج إلى حالة جوية لافتة خلال الساعات الثماني والأربعين القادمة: " + "؛ ".join(parts) + ".",
-                "Models point to a notable weather situation over the next 48 hours: " + "; ".join(parts) + ".",
-            ) if parts else ""
-            note = tr(
-                "تقدير آلي من 71wm. التحذيرات الرسمية يصدرها المركز الوطني للأرصاد.",
-                "Automated 71wm estimate. Official warnings are issued by the National Center of Meteorology.",
-            )
-            st.markdown(
-                f"""<div style='background:#1E3A5F;border:1px solid #93C5FD;border-radius:14px;padding:16px 18px;margin:10px 0 16px;text-align:center;'>
-                    <div style='color:#DBEAFE;font-size:1.25rem;font-weight:700;margin-bottom:10px;'>{tr("تقرير حالة جوية", "Weather Situation Report")}</div>
-                    <p style='color:#E0F2FE;font-size:16.5px;line-height:1.6;margin:8px 0;'>{body}</p>
-                    <p style='color:#93C5FD;font-size:14px;margin-top:12px;font-style:italic;'>{note}</p>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-    st.markdown(tr("#### الوضع الآن على الدولة", "#### Country status now"))
-    if now_df.empty:
-        st.warning(tr("لا توجد قراءة حالية.", "No current reading."))
+            if parts:
+                body = tr("تشير النماذج إلى حالة جوية لافتة خلال الساعات الثماني والأربعين القادمة: " + "؛ ".join(parts) + ".",
+                          "Models point to a notable weather situation over the next 48 hours: " + "; ".join(parts) + ".")
+                st.markdown(f"<div class='cc-alert sit'><div class='hd'>🛰️ {tr('تقرير حالة جوية', 'Weather situation report')}</div>"
+                            f"<p>{body}</p><div class='nt'>{tr('تقدير آلي من 71wm. التحذيرات الرسمية يصدرها المركز الوطني للأرصاد.', 'Automated 71wm estimate. Official warnings are issued by the National Center of Meteorology.')}</div></div>",
+                            unsafe_allow_html=True)
+
+    # ---------------- AI command hero ----------------
+    def _stat(icon, k, v, sub=""):
+        return (f"<div class='stt'><span>{icon}</span><div><div class='k'>{_e1(k)}</div><div class='v'><bdi>{_e1(v)}</bdi></div>"
+                + (f"<div class='s'>{_e1(sub)}</div>" if sub else "") + "</div></div>")
+
+    if _nat:
+        stats = [
+            _stat("🔥", tr("أعلى حرارة الآن", "Highest now"), f"{_nat['tmax']:.0f}°", _nat["tmax_at"]),
+            _stat("❄️", tr("أدنى حرارة الآن", "Lowest now"), f"{_nat['tmin']:.0f}°", _nat["tmin_at"]),
+            _stat("💨", tr("أقوى هبة", "Strongest gust"), f"{_nat['gust']:.0f} {tr('كم/س', 'km/h')}", _nat["gust_at"]),
+            _stat("💧", tr("متوسط الرطوبة", "Mean humidity"), f"{_nat['hum']:.0f}%" if not math.isnan(_nat["hum"]) else "—"),
+            _stat("📡", tr("نقاط التنبؤ", "Forecast points"), str(_nat["stations"])),
+            _stat("🧠", tr("نماذج مدمجة · تعلم آلي", "Blended models · ML"), f"{_nat['models']} · {_nat['learned']:.0f}%"),
+        ]
     else:
-        tiles = []
-        for sector, part in now_df.groupby("Sector"):
-            label = sector if lang == "ar" else SECTOR_EN.get(sector, sector)
-            storm = int(safe_max(part["Storm Probability"]))
-            fog = int(safe_max(part["Fog Probability"]))
-            shamal = int(safe_max(part["Shamal Index"]))
-            heat = safe_max(part["Apparent Temp"])
-            lead = max(storm, fog, shamal)
-            tone = "#7F1D1D" if lead >= 60 else ("#92400E" if lead >= 35 else "#14532d")
-            tiles.append(
-                f"<div class='card' style='border-color:{tone};animation:rise .6s ease'><div class='muted'>{label}</div>"
-                f"<b>{heat:.0f} °C</b><div>{tr('عواصف', 'Storms')} {storm}% · {tr('ضباب', 'Fog')} {fog}% · {tr('غبار', 'Dust')} {shamal}%</div></div>"
-            )
-        st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px'>" + "".join(tiles) + "</div>", unsafe_allow_html=True)
-        hot = now_df.assign(score=now_df[["Storm Probability", "Fog Probability", "Shamal Index"]].max(axis=1)).sort_values("score", ascending=False).head(1).iloc[0]
-        place = hot["Sector"] if lang == "ar" else SECTOR_EN.get(hot["Sector"], hot["Sector"])
-        st.info(tr(
-            f"أبرز نقطة الآن: {hot['Station']} في {place}. الإحساس {hot['Apparent Temp']:.0f} °C، والرياح {hot['Wind']:.0f} كم/س. أعلى قيمة محسوبة حالياً.",
-            f"Lead point now: {hot['Station']} in {place}. Feels like {hot['Apparent Temp']:.0f} °C, wind {hot['Wind']:.0f} km/h. Highest calculated value at the moment.",
-        ))
-    sea = fetch_wave_points()
-    if not sea.empty:
-        st.markdown(tr("#### البحر الآن", "#### Sea now"))
+        stats = [_stat("⚠️", tr("البيانات", "Data"), tr("غير متاحة", "unavailable"))]
+    head = _brief["headline"] if _brief else tr("بيانات التنبؤ غير متاحة الآن.", "Forecast data is unavailable right now.")
+    bul = (_brief["bullets"][:3] if _brief else [])
+    conf_lv = _brief["conf_level"] if _brief else 0
+    conf_lbl = _brief["conf_label"] if _brief else "—"
+    hero_html = """<!doctype html><html><head><meta charset='utf-8'><style>
+@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;900&display=swap');
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Tajawal',system-ui,sans-serif;direction:__DIR__;text-align:__AL__;background:transparent}
+.cc{position:relative;border-radius:26px;overflow:hidden;padding:22px;color:#e2e8f0;min-height:360px;
+ background:radial-gradient(1200px 400px at 85% -10%,rgba(14,165,233,.35),transparent 60%),radial-gradient(800px 380px at 0% 110%,rgba(168,85,247,.28),transparent 60%),#020617;
+ box-shadow:0 24px 60px rgba(2,6,23,.45);border:1px solid rgba(148,163,184,.18)}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(148,163,184,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,.07) 1px,transparent 1px);
+ background-size:34px 34px;mask-image:radial-gradient(circle at 50% 40%,#000 30%,transparent 85%);animation:pan 20s linear infinite}
+@keyframes pan{to{background-position:34px 34px}}
+.sweep{position:absolute;width:640px;height:640px;left:50%;top:50%;margin:-320px 0 0 -320px;border-radius:50%;
+ background:conic-gradient(from 0deg,rgba(34,211,238,.18),transparent 22%);animation:sw 6s linear infinite;opacity:.6}
+@keyframes sw{to{transform:rotate(360deg)}}
+.top{position:relative;display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.tag{font-size:12px;letter-spacing:1.5px;font-weight:800;color:#67e8f9;border:1px solid rgba(103,232,249,.4);border-radius:99px;padding:4px 12px}
+.live{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:#bbf7d0}
+.live i{width:9px;height:9px;border-radius:50%;background:#22c55e;animation:pl 1.5s infinite}
+@keyframes pl{0%{box-shadow:0 0 0 0 rgba(34,197,94,.8)}100%{box-shadow:0 0 0 10px rgba(34,197,94,0)}}
+.clock{margin-inline-start:auto;font-size:28px;font-weight:900;letter-spacing:1px;color:#fff;font-variant-numeric:tabular-nums;direction:ltr}
+.clock small{font-size:13px;color:#94a3b8;font-weight:700;margin-inline-start:6px}
+.main{position:relative;display:grid;grid-template-columns:1.35fr 230px 1fr;gap:18px;align-items:center}
+@media(max-width:980px){.main{grid-template-columns:1fr}}
+h2{font-size:15px;color:#a5b4fc;font-weight:800;margin-bottom:6px}
+.hl{font-size:20px;font-weight:900;color:#fff;line-height:1.6;animation:up .8s ease both}
+ul{list-style:none;margin-top:10px}
+li{font-size:14.5px;line-height:1.7;color:#cbd5e1;padding-inline-start:18px;position:relative;margin:5px 0;animation:up .8s ease both}
+li:before{content:'';position:absolute;inset-inline-start:0;top:10px;width:8px;height:8px;border-radius:2px;background:#22d3ee;transform:rotate(45deg)}
+li:nth-child(2){animation-delay:.15s}li:nth-child(3){animation-delay:.3s}
+.conf{margin-top:12px;font-size:13px;color:#94a3b8;display:flex;align-items:center;gap:10px}
+.cb{display:flex;gap:4px;direction:ltr}.cb b{width:26px;height:7px;border-radius:9px;background:#1e293b}.cb b.on{background:linear-gradient(90deg,#22d3ee,#a78bfa)}
+.ring{position:relative;width:220px;height:220px;margin:auto}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.ring .n{font-size:58px;font-weight:900;color:#fff;line-height:1}
+.ring .l{font-size:12.5px;color:#94a3b8;font-weight:700;max-width:130px;margin-top:4px}
+.arc{stroke-dasharray:0 100;animation:fill 1.8s cubic-bezier(.2,.8,.2,1) forwards}
+@keyframes fill{to{stroke-dasharray:__SCORE__ 100}}
+.orbit{transform-origin:110px 110px;animation:sw 14s linear infinite}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stt{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:16px;background:rgba(15,23,42,.6);border:1px solid rgba(148,163,184,.18);
+ backdrop-filter:blur(8px);animation:up .7s ease both}
+.stt:nth-child(2){animation-delay:.08s}.stt:nth-child(3){animation-delay:.16s}.stt:nth-child(4){animation-delay:.24s}.stt:nth-child(5){animation-delay:.32s}.stt:nth-child(6){animation-delay:.4s}
+.stt>span{font-size:22px}.k{font-size:11.5px;color:#94a3b8;font-weight:700}.v{font-size:19px;font-weight:900;color:#fff}.s{font-size:11.5px;color:#7dd3fc}
+@keyframes up{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+</style></head><body><div class='cc'><div class='grid'></div><div class='sweep'></div>
+<div class='top'><span class='tag'>71WM · __TAG__</span><span class='live'><i></i>__LIVE__</span>
+<div class='clock' id='clk'>--:--:--<small>UAE</small></div></div>
+<div class='main'>
+ <div><h2>🧠 __AIH__</h2><div class='hl'>__HEAD__</div><ul>__BUL__</ul>
+  <div class='conf'>__CONFL__ <div class='cb'>__CB__</div> <b style='color:#e2e8f0'>__CONF__</b></div></div>
+ <div class='ring'><svg viewBox='0 0 220 220'>
+   <circle cx='110' cy='110' r='92' fill='none' stroke='#1e293b' stroke-width='16'/>
+   <circle class='arc' cx='110' cy='110' r='92' fill='none' stroke='url(#g)' stroke-width='16' stroke-linecap='round' pathLength='100'/>
+   <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#22d3ee'/><stop offset='1' stop-color='__SCOL__'/></linearGradient></defs>
+   <g class='orbit'><circle cx='110' cy='8' r='5' fill='#67e8f9'/></g></svg>
+   <div class='c'><div class='n' id='sc'>0</div><div class='l'>__SLBL__</div></div></div>
+ <div class='stats'>__STATS__</div>
+</div></div>
+<script>
+const off=4*3600*1000;function tick(){const d=new Date(Date.now()+new Date().getTimezoneOffset()*60000+off);
+ document.getElementById('clk').firstChild.textContent=d.toTimeString().slice(0,8);}tick();setInterval(tick,1000);
+const T=__SCORE__;let s=null;function f(ts){if(!s)s=ts;const p=Math.min(1,(ts-s)/1800);document.getElementById('sc').textContent=Math.round(T*(1-Math.pow(1-p,3)));if(p<1)requestAnimationFrame(f);}requestAnimationFrame(f);
+</script></body></html>"""
+    rep = {
+        "__DIR__": _dir1, "__AL__": _al1, "__TAG__": tr("مركز القيادة الذكي", "AI COMMAND CENTER"),
+        "__LIVE__": tr("بث حي · يتحدّث كل 15 دقيقة", "Live · refreshes every 15 min"),
+        "__AIH__": tr("قراءة الذكاء الاصطناعي للأيام الخمسة", "AI read of the next five days"),
+        "__HEAD__": _e1(head), "__BUL__": "".join(f"<li>{_e1(b)}</li>" for b in bul),
+        "__CONFL__": tr("ثقة التنبؤ", "Forecast confidence"),
+        "__CB__": "".join(f"<b class='{'on' if i < conf_lv + 1 else ''}'></b>" for i in range(3)),
+        "__CONF__": _e1(conf_lbl), "__SCORE__": str(_score), "__SCOL__": _score_col,
+        "__SLBL__": tr("مؤشر ملاءمة الطقس للأنشطة خلال 12 ساعة", "Weather friendliness index · next 12 h"),
+        "__STATS__": "".join(stats),
+    }
+    for k_, v_ in rep.items():
+        hero_html = hero_html.replace(k_, v_)
+    components.html(hero_html, height=430)
+
+    # ---------------- decision cards ----------------
+    if _dec:
+        st.markdown(f"<div class='sec-title'>🎯 {tr('ماذا يعني الطقس لك خلال 12 ساعة؟', 'What does the weather mean for you in the next 12 hours?')}</div>"
+                    f"<div class='sec-sub'>{tr('يحوّل الذكاء الاصطناعي أرقام النماذج إلى قرارات يومية مباشرة.', 'The AI turns model numbers into direct everyday decisions.')}</div>",
+                    unsafe_allow_html=True)
         cards = []
-        for name in ("أبوظبي قرب الساحل", "عمق الخليج", "الفجيرة قرب الساحل", "عمق بحر عُمان"):
-            hit = sea[sea["Station"] == name]
+        for i, d_ in enumerate(_dec):
+            lv_ar, lv_en, col = dashboard_ai.LEVELS[d_["level"]]
+            pct = max(6, min(100, d_["score"]))
+            cards.append(
+                f"<div class='dc' style='animation-delay:{i * .08:.2f}s;--c:{col}'>"
+                f"<div class='dh'><span class='di'>{d_['icon']}</span><b>{_e1(d_['title'])}</b></div>"
+                f"<div class='lv'><i></i>{lv_ar if _ar1 else lv_en}</div>"
+                f"<div class='gb'><div style='width:{pct:.0f}%'></div></div>"
+                f"<div class='dt'>{_e1(d_['text'])}</div></div>")
+        st.markdown(f"""<style>
+.dcg{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;direction:{_dir1};text-align:{_al1};margin-bottom:10px}}
+@media(max-width:1100px){{.dcg{{grid-template-columns:repeat(2,1fr)}}}}@media(max-width:640px){{.dcg{{grid-template-columns:1fr}}}}
+.dc{{position:relative;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:14px;overflow:hidden;
+ box-shadow:0 10px 26px rgba(15,23,42,.07);animation:dcIn .6s ease both;transition:transform .25s,box-shadow .25s}}
+.dc:before{{content:'';position:absolute;inset:0 0 auto 0;height:4px;background:var(--c)}}
+.dc:hover{{transform:translateY(-5px);box-shadow:0 18px 34px rgba(15,23,42,.13)}}
+@keyframes dcIn{{from{{opacity:0;transform:translateY(16px)}}to{{opacity:1;transform:none}}}}
+.dh{{display:flex;align-items:center;gap:8px;font-size:15.5px;color:#0f172a}}.di{{font-size:26px}}
+.lv{{display:inline-flex;align-items:center;gap:7px;margin:10px 0 6px;font-weight:900;font-size:14px;color:var(--c) !important;
+ background:color-mix(in srgb,var(--c) 12%,#fff);border-radius:99px;padding:3px 12px}}
+.lv i{{width:9px;height:9px;border-radius:50%;background:var(--c);animation:pl2 1.6s infinite}}
+@keyframes pl2{{50%{{transform:scale(1.5);opacity:.5}}}}
+.gb{{height:6px;background:#f1f5f9;border-radius:9px;overflow:hidden;margin-bottom:8px}}
+.gb div{{height:100%;background:var(--c);border-radius:9px;animation:gw 1.4s cubic-bezier(.2,.8,.2,1) both;transform-origin:{'right' if _ar1 else 'left'}}}
+@keyframes gw{{from{{transform:scaleX(0)}}}}
+.dt{{font-size:13.5px;line-height:1.7;color:#475569 !important}}
+</style><div class='dcg'>{''.join(cards)}</div>""", unsafe_allow_html=True)
+
+    # ---------------- digital twin ----------------
+    twin = dashboard_ai.twin_payload(df, _now1, station_label) if not df.empty else {"times": [], "stations": []}
+    if twin["stations"]:
+        st.markdown(f"<div class='sec-title'>🛰️ {tr('التوأم الرقمي لطقس الإمارات', 'UAE weather digital twin')}</div>"
+                    f"<div class='sec-sub'>{tr('نموذج تفاعلي لكل نقاط التنبؤ: بدّل الطبقات، وشغّل الساعات الأربع والعشرين القادمة، ومرّر المؤشر على أي نقطة.', 'Interactive model of every forecast point: switch layers, play the next 24 hours and hover any point.')}</div>",
+                    unsafe_allow_html=True)
+        lons = [p[0] for p in dashboard_ai.UAE_OUTLINE]
+        lats = [p[1] for p in dashboard_ai.UAE_OUTLINE]
+        twin_html = """<!doctype html><html><head><meta charset='utf-8'><style>
+@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;900&display=swap');
+*{box-sizing:border-box;margin:0;padding:0}body{font-family:'Tajawal',system-ui,sans-serif;direction:__DIR__}
+.tw{position:relative;border-radius:24px;overflow:hidden;background:radial-gradient(circle at 60% 30%,#0b2545,#020617 75%);border:1px solid rgba(148,163,184,.2);
+ box-shadow:0 22px 50px rgba(2,6,23,.4)}
+.bar{display:flex;gap:8px;align-items:center;padding:12px 14px;flex-wrap:wrap;border-bottom:1px solid rgba(148,163,184,.15);background:rgba(2,6,23,.55)}
+.bt{font-family:inherit;font-weight:800;font-size:14px;color:#cbd5e1;background:rgba(30,41,59,.8);border:1px solid rgba(148,163,184,.25);border-radius:99px;padding:6px 14px;cursor:pointer;transition:.2s}
+.bt.on{background:linear-gradient(135deg,#0ea5e9,#6366f1);color:#fff;border-color:transparent;box-shadow:0 6px 18px rgba(99,102,241,.4)}
+.tm{margin-inline-start:auto;display:flex;align-items:center;gap:10px;color:#e2e8f0;font-weight:800;direction:ltr}
+input[type=range]{width:220px;accent-color:#22d3ee}
+.pl{font-size:16px;width:38px;height:38px;border-radius:50%;border:none;cursor:pointer;background:#22d3ee;color:#020617;font-weight:900}
+svg{display:block;width:100%;height:auto}
+.leg{position:absolute;bottom:14px;right:14px;background:rgba(2,6,23,.7);border:1px solid rgba(148,163,184,.25);border-radius:14px;padding:8px 12px;color:#e2e8f0;font-size:12px;backdrop-filter:blur(6px)}
+.leg .g{width:180px;height:9px;border-radius:9px;margin:6px 0 3px}.leg .r{display:flex;justify-content:space-between;direction:ltr}
+.ai{position:absolute;top:16px;left:14px;max-width:300px;background:rgba(2,6,23,.72);border:1px solid rgba(34,211,238,.35);border-radius:16px;padding:10px 12px;color:#e2e8f0;font-size:13.5px;line-height:1.7;backdrop-filter:blur(6px)}
+.ai b{color:#67e8f9}
+.tip{position:absolute;pointer-events:none;background:#fff;color:#0f172a;border-radius:12px;padding:8px 10px;font-size:13px;line-height:1.6;box-shadow:0 10px 24px rgba(0,0,0,.35);display:none;white-space:nowrap}
+.node{transition:r .4s, fill .4s;cursor:pointer}
+.pulse{animation:pu 1.8s ease-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes pu{from{opacity:.9;transform:scale(1)}to{opacity:0;transform:scale(3.2)}}
+.coast{fill:url(#land);stroke:#38bdf8;stroke-width:1.6;filter:drop-shadow(0 0 10px rgba(56,189,248,.35))}
+.scan{animation:scan 5s linear infinite}@keyframes scan{from{transform:translateY(-40px)}to{transform:translateY(760px)}}
+</style></head><body><div class='tw'>
+<div class='bar'>
+ <button class='bt on' data-l='t'>🌡️ __LT__</button><button class='bt' data-l='w'>💨 __LW__</button>
+ <button class='bt' data-l='z'>⚠️ __LZ__</button><button class='bt' data-l='h'>💧 __LH__</button>
+ <div class='tm'><button class='pl' id='pl'>▶</button><input type='range' id='sl' min='0' max='0' value='0'><span id='tl'></span></div>
+</div>
+<div style='position:relative'>
+<svg viewBox='0 0 1000 720' id='sv'>
+ <defs><linearGradient id='land' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#0f2a44'/><stop offset='1' stop-color='#132f4c'/></linearGradient>
+ <linearGradient id='sc' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='rgba(34,211,238,0)'/><stop offset='1' stop-color='rgba(34,211,238,.07)'/></linearGradient></defs>
+ <g id='gr'></g><path class='coast' id='coast'/><rect class='scan' x='0' y='0' width='1000' height='40' fill='url(#sc)'/>
+ <g id='wind'></g><g id='pul'></g><g id='nodes'></g><g id='lbl'></g>
+</svg>
+<div class='ai' id='ai'></div><div class='leg' id='leg'></div><div class='tip' id='tip'></div></div></div>
+<script>
+const D=__DATA__, OUT=__OUT__, AR=__AR__;
+const L0=51.3,L1=56.7,A0=22.5,A1=26.3,W=1000,H=720;
+const X=lo=>(lo-L0)/(L1-L0)*W, Y=la=>(A1-la)/(A1-A0)*H;
+document.getElementById('coast').setAttribute('d','M'+OUT.map(p=>X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join(' L')+' Z');
+const NS='http://www.w3.org/2000/svg';const g=document.getElementById('gr');
+for(let lo=52;lo<=56;lo++){const l=document.createElementNS(NS,'line');l.setAttribute('x1',X(lo));l.setAttribute('x2',X(lo));l.setAttribute('y1',0);l.setAttribute('y2',H);l.setAttribute('stroke','rgba(148,163,184,.1)');g.appendChild(l);
+ const t=document.createElementNS(NS,'text');t.setAttribute('x',X(lo)+4);t.setAttribute('y',H-8);t.setAttribute('fill','rgba(148,163,184,.5)');t.setAttribute('font-size','12');t.textContent=lo+'°E';g.appendChild(t);}
+for(let la=23;la<=26;la++){const l=document.createElementNS(NS,'line');l.setAttribute('y1',Y(la));l.setAttribute('y2',Y(la));l.setAttribute('x1',0);l.setAttribute('x2',W);l.setAttribute('stroke','rgba(148,163,184,.1)');g.appendChild(l);
+ const t=document.createElementNS(NS,'text');t.setAttribute('x',6);t.setAttribute('y',Y(la)-4);t.setAttribute('fill','rgba(148,163,184,.5)');t.setAttribute('font-size','12');t.textContent=la+'°N';g.appendChild(t);}
+const PLACES=__PLACES__;const lb=document.getElementById('lbl');
+PLACES.forEach(p=>{const t=document.createElementNS(NS,'text');t.setAttribute('x',X(p[2]));t.setAttribute('y',Y(p[1])-14);t.setAttribute('text-anchor','middle');
+ t.setAttribute('fill','#e2e8f0');t.setAttribute('font-size','15');t.setAttribute('font-weight','800');t.setAttribute('style','paint-order:stroke;stroke:#020617;stroke-width:4px');t.textContent=p[0];lb.appendChild(t);});
+function lerp(a,b,t){return a+(b-a)*t}
+function ramp(stops,v){if(v==null)return '#475569';for(let i=1;i<stops.length;i++){if(v<=stops[i][0]){const a=stops[i-1],b=stops[i],t=(v-a[0])/(b[0]-a[0]||1);
+ return `rgb(${lerp(a[1][0],b[1][0],t)|0},${lerp(a[1][1],b[1][1],t)|0},${lerp(a[1][2],b[1][2],t)|0})`;}}const s=stops[stops.length-1][1];return `rgb(${s})`;}
+const SC={t:[[5,[59,130,246]],[15,[34,211,238]],[22,[74,222,128]],[30,[250,204,21]],[38,[249,115,22]],[46,[220,38,38]]],
+ w:[[0,[148,163,184]],[10,[34,211,238]],[20,[74,222,128]],[30,[250,204,21]],[45,[249,115,22]],[60,[220,38,38]]],
+ z:[[0,[34,197,94]],[30,[163,230,53]],[50,[250,204,21]],[70,[249,115,22]],[90,[220,38,38]]],
+ h:[[10,[217,119,6]],[35,[250,204,21]],[60,[56,189,248]],[85,[37,99,235]],[100,[30,64,175]]]};
+const UN={t:'°',w:' km/h',z:'%',h:'%'};const NM=__NAMES__;
+let layer='t',k=0,timer=null;
+const nodes=document.getElementById('nodes'),wind=document.getElementById('wind'),pul=document.getElementById('pul'),tip=document.getElementById('tip');
+const C=D.stations.map(s=>{const c=document.createElementNS(NS,'circle');c.setAttribute('cx',X(s.lon));c.setAttribute('cy',Y(s.lat));c.setAttribute('r',6);c.setAttribute('class','node');
+ c.setAttribute('stroke','#020617');c.setAttribute('stroke-width','1.5');nodes.appendChild(c);
+ c.addEventListener('mousemove',e=>{const r=document.getElementById('sv').getBoundingClientRect();tip.style.display='block';
+  tip.style.left=(e.clientX-r.left+14)+'px';tip.style.top=(e.clientY-r.top+14)+'px';
+  tip.innerHTML=`<b>${s.n}</b><br>🌡️ ${s.t[k]??'—'}° · 💨 ${s.w[k]??'—'} km/h<br>💧 ${s.h[k]??'—'}% · ⚠️ ${s.z[k]??'—'}%`;});
+ c.addEventListener('mouseleave',()=>tip.style.display='none');
+ const a=document.createElementNS(NS,'path');a.setAttribute('d','M0 -16 L5 -4 L1.5 -5 L1.5 10 L-1.5 10 L-1.5 -5 L-5 -4 Z');a.setAttribute('fill','rgba(226,232,240,.85)');wind.appendChild(a);
+ return {s,c,a};});
+function legend(){const st=SC[layer];const g=`linear-gradient(90deg,${st.map(x=>`rgb(${x[1]})`).join(',')})`;
+ document.getElementById('leg').innerHTML=`<b>${NM[layer]}</b><div class='g' style='background:${g}'></div><div class='r'><span>${st[0][0]}${UN[layer]}</span><span>${st[st.length-1][0]}${UN[layer]}</span></div>`;}
+function draw(){pul.innerHTML='';let best=null,hz=null,wmax=null;
+ C.forEach(({s,c,a})=>{const v=s[layer][k];c.setAttribute('fill',ramp(SC[layer],v));
+  c.setAttribute('r',layer==='z'?5+Math.min(10,(s.z[k]||0)/9):layer==='w'?5+Math.min(9,(s.w[k]||0)/5):6.5);
+  const ws=s.w[k]||0,dir=s.d[k]||0;a.setAttribute('transform',`translate(${X(s.lon)},${Y(s.lat)}) rotate(${(dir+180)%360}) scale(${0.5+Math.min(1.4,ws/22)})`);
+  a.style.display=layer==='w'?'block':'none';
+  if((s.z[k]||0)>=50){const p=document.createElementNS(NS,'circle');p.setAttribute('cx',X(s.lon));p.setAttribute('cy',Y(s.lat));p.setAttribute('r',7);
+   p.setAttribute('fill','none');p.setAttribute('stroke',ramp(SC.z,s.z[k]));p.setAttribute('stroke-width','2');p.setAttribute('class','pulse');pul.appendChild(p);}
+  if(s.t[k]!=null&&(!best||s.t[k]>best.t[k]))best=s;if(s.z[k]!=null&&(!hz||s.z[k]>hz.z[k]))hz=s;if(s.w[k]!=null&&(!wmax||s.w[k]>wmax.w[k]))wmax=s;});
+ const day=AR?['اليوم','غداً','بعد غد'][D.days[k]]:['Today','Tomorrow','Day 3'][D.days[k]];
+ document.getElementById('tl').textContent=`${day} ${D.times[k]}`;
+ document.getElementById('ai').innerHTML=AR?
+  `🧠 <b>قراءة آلية للساعة ${D.times[k]}</b><br>أعلى حرارة: <b>${best.t[k]}°</b> في ${best.n}<br>أقوى رياح: <b>${wmax.w[k]} كم/س</b> في ${wmax.n}<br>أعلى خطر: <b>${hz.z[k]}%</b> في ${hz.n}`:
+  `🧠 <b>Auto read for ${D.times[k]}</b><br>Hottest: <b>${best.t[k]}°</b> at ${best.n}<br>Strongest wind: <b>${wmax.w[k]} km/h</b> at ${wmax.n}<br>Highest risk: <b>${hz.z[k]}%</b> at ${hz.n}`;}
+const sl=document.getElementById('sl');sl.max=D.times.length-1;sl.oninput=e=>{k=+e.target.value;draw();};
+document.querySelectorAll('.bt').forEach(b=>b.onclick=()=>{document.querySelectorAll('.bt').forEach(x=>x.classList.remove('on'));b.classList.add('on');layer=b.dataset.l;legend();draw();});
+document.getElementById('pl').onclick=function(){if(timer){clearInterval(timer);timer=null;this.textContent='▶';return;}
+ this.textContent='⏸';timer=setInterval(()=>{k=(k+1)%D.times.length;sl.value=k;draw();},700);};
+legend();draw();
+</script></body></html>"""
+        places = [("أبوظبي" if _ar1 else "Abu Dhabi", 24.45, 54.38), ("دبي" if _ar1 else "Dubai", 25.20, 55.27),
+                  ("الشارقة" if _ar1 else "Sharjah", 25.35, 55.42), ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94),
+                  ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33), ("العين" if _ar1 else "Al Ain", 24.21, 55.74),
+                  ("ليوا" if _ar1 else "Liwa", 23.13, 53.77), ("الرويس" if _ar1 else "Ruwais", 24.11, 52.73)]
+        rep = {"__DIR__": _dir1, "__SIDE__": "left" if _ar1 else "right",
+               "__LT__": tr("الحرارة", "Temperature"), "__LW__": tr("الرياح", "Wind"),
+               "__LZ__": tr("المخاطر", "Hazards"), "__LH__": tr("الرطوبة", "Humidity"),
+               "__DATA__": json.dumps(twin, ensure_ascii=False), "__OUT__": json.dumps(dashboard_ai.UAE_OUTLINE),
+               "__AR__": "true" if _ar1 else "false", "__PLACES__": json.dumps(places, ensure_ascii=False),
+               "__NAMES__": json.dumps({"t": tr("الحرارة", "Temperature"), "w": tr("سرعة الرياح", "Wind speed"),
+                                        "z": tr("أعلى خطر (عواصف/أمطار/ضباب/غبار)", "Highest hazard (storm/rain/fog/dust)"),
+                                        "h": tr("الرطوبة النسبية", "Relative humidity")}, ensure_ascii=False)}
+        for k_, v_ in rep.items():
+            twin_html = twin_html.replace(k_, v_)
+        components.html(twin_html, height=820)
+        st.caption(tr("الحدود في المخطط تقريبية لأغراض العرض فقط.", "Map outline is approximate, for display only."))
+
+    # ---------------- 48-hour hazard ribbon ----------------
+    r_times, r_vals = dashboard_ai.ribbon(df, _now1, 48) if not df.empty else ([], {})
+    if r_times:
+        st.markdown(f"<div class='sec-title'>⏱️ {tr('الشريط الزمني للمخاطر: 48 ساعة', 'Hazard timeline: 48 hours')}</div>"
+                    f"<div class='sec-sub'>{tr('كل خلية ساعة واحدة، وشدة اللون أعلى قيمة على مستوى الدولة.', 'Each cell is one hour; colour strength is the national maximum.')}</div>",
+                    unsafe_allow_html=True)
+        hdr = "".join(f"<div class='hc'>{t:%H}</div>" if t.hour % 3 == 0 else "<div class='hc'></div>" for t in r_times)
+        days_row = "".join(
+            (f"<div class='dd'>{(bulletin.WEEKDAYS_AR[t.weekday()] if _ar1 else t.strftime('%a'))}</div>" if (t.hour == 0 or i == 0) else "<div></div>")
+            for i, t in enumerate(r_times))
+        rows = []
+        for c_, a_, e_, ic_, col_ in dashboard_ai.HAZ_COLS:
+            if c_ not in r_vals:
+                continue
+            vals = r_vals[c_]
+            peak = max(vals) if vals else 0
+            cells = "".join(
+                f"<div class='cl' title='{v:.0f}%' style='background:{col_};opacity:{0.08 + min(v, 100) / 100 * 0.92:.2f};animation-delay:{j * 0.012:.2f}s'></div>"
+                for j, v in enumerate(vals))
+            rows.append(f"<div class='rl'>{ic_} {a_ if _ar1 else e_}<span><bdi>{peak:.0f}%</bdi></span></div>{cells}")
+        n = len(r_times)
+        st.markdown(f"""<style>
+.rbn{{direction:ltr;display:grid;grid-template-columns:170px repeat({n},1fr);gap:2px;align-items:center;background:#fff;border:1px solid #e2e8f0;
+ border-radius:18px;padding:14px;box-shadow:0 10px 26px rgba(15,23,42,.06);overflow-x:auto}}
+.rbn .rl{{direction:{_dir1};text-align:{_al1};font-size:13.5px;font-weight:800;color:#0f172a;display:flex;gap:6px;align-items:center;padding-inline-end:8px}}
+.rbn .rl span{{margin-inline-start:auto;font-size:11.5px;color:#64748b}}
+.rbn .cl{{height:24px;border-radius:4px;animation:clIn .5s ease both}}
+@keyframes clIn{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}}
+.rbn .hc{{font-size:10.5px;color:#64748b;text-align:center}}.rbn .dd{{font-size:11px;font-weight:800;color:#0284c7;white-space:nowrap}}
+</style><div class='rbn'><div></div>{days_row}<div></div>{hdr}{''.join(rows)}</div>""", unsafe_allow_html=True)
+
+    # ---------------- sector pulse ----------------
+    pulse = dashboard_ai.sector_pulse(df, _now1, lang, SECTOR_EN) if not df.empty else []
+    if pulse:
+        st.markdown(f"<div class='sec-title'>🏙️ {tr('نبض المناطق: الآن وخلال 24 ساعة', 'Regional pulse: now and next 24 hours')}</div>",
+                    unsafe_allow_html=True)
+        cards = []
+        for i, p_ in enumerate(pulse):
+            sp = p_["spark"]
+            lo_, hi_ = min(sp), max(sp)
+            pts = " ".join(f"{j / max(len(sp) - 1, 1) * 200:.1f},{46 - (v - lo_) / max(hi_ - lo_, 0.5) * 40:.1f}" for j, v in enumerate(sp))
+            area = f"0,50 {pts} 200,50"
+            lead = (f"<span class='pz' style='background:{p_['lead_col']}1f;color:{p_['lead_col']}'>{p_['lead_icon']} {_e1(p_['lead'])} <bdi>{p_['lead_val']:.0f}%</bdi></span>"
+                    if p_["lead"] else f"<span class='pz' style='background:#16a34a1f;color:#16a34a'>✅ {tr('هادئ', 'Calm')}</span>")
+            cards.append(
+                f"<div class='pc' style='animation-delay:{i * .06:.2f}s'><div class='pt'>{_e1(p_['sector'])}</div>"
+                f"<div class='pn'><bdi>{p_['now']:.0f}°</bdi><small>{tr('الإحساس', 'feels')} <bdi>{p_['feels']:.0f}°</bdi></small></div>"
+                f"<svg viewBox='0 0 200 50' preserveAspectRatio='none' class='sp'><defs><linearGradient id='sg{i}' x1='0' y1='0' x2='0' y2='1'>"
+                f"<stop offset='0' stop-color='#f97316' stop-opacity='.35'/><stop offset='1' stop-color='#f97316' stop-opacity='0'/></linearGradient></defs>"
+                f"<polygon points='{area}' fill='url(#sg{i})'/><polyline points='{pts}' fill='none' stroke='#f97316' stroke-width='2.2' class='ln'/></svg>"
+                f"<div class='pr'><span>↓ <bdi>{p_['min']:.0f}°</bdi></span><span>↑ <bdi>{p_['max']:.0f}°</bdi></span>"
+                f"<span>💨 <bdi>{p_['wind']:.0f}</bdi></span>" + (f"<span>💧 <bdi>{p_['hum']:.0f}%</bdi></span>" if p_["hum"] is not None else "")
+                + f"</div>{lead}</div>")
+        st.markdown(f"""<style>
+.pcg{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;direction:{_dir1};text-align:{_al1}}}
+.pc{{background:linear-gradient(160deg,#ffffff,#f8fafc);border:1px solid #e2e8f0;border-radius:20px;padding:14px;box-shadow:0 10px 24px rgba(15,23,42,.06);
+ animation:dcIn .6s ease both;transition:transform .25s}}
+.pc:hover{{transform:translateY(-4px) scale(1.01)}}
+.pt{{font-weight:900;color:#0f172a;font-size:15px}}.pn{{font-size:34px;font-weight:900;color:#0f172a;line-height:1.2}}
+.pn small{{font-size:12.5px;color:#64748b;font-weight:700;margin-inline-start:8px}}
+.sp{{width:100%;height:50px;margin:4px 0}}.ln{{stroke-dasharray:400;stroke-dashoffset:400;animation:lnD 1.6s ease forwards}}
+@keyframes lnD{{to{{stroke-dashoffset:0}}}}
+.pr{{display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;color:#475569;font-weight:700;margin-bottom:8px}}
+.pz{{display:inline-block;font-size:12.5px;font-weight:800;border-radius:99px;padding:3px 10px}}
+@keyframes dcIn{{from{{opacity:0;transform:translateY(16px)}}to{{opacity:1;transform:none}}}}
+</style><div class='pcg'>{''.join(cards)}</div>""", unsafe_allow_html=True)
+
+    # ---------------- sea ----------------
+    if not _sea_df.empty:
+        st.markdown(f"<div class='sec-title'>🌊 {tr('البحر الآن', 'Sea now')}</div>", unsafe_allow_html=True)
+        sea_cards = []
+        for i, name in enumerate(("أبوظبي قرب الساحل", "عمق الخليج", "دبي البحرية", "رأس الخيمة", "الفجيرة قرب الساحل", "عمق بحر عُمان")):
+            hit = _sea_df[_sea_df["Station"] == name]
             if hit.empty:
                 continue
+            wv = float(hit.iloc[0]["Wave"])
             label = SEA_EN.get(name, name) if lang == "en" else name
-            height = hit.iloc[0]["الارتفاع"] if lang == "en" else hit.iloc[0]["الارتفاع_عربي"]
-            cards.append(f"<div class='card'><div class='muted'>{label}</div><b>{height}</b></div>")
+            col = "#dc2626" if wv >= 2 else "#f59e0b" if wv >= 1.2 else "#0284c7"
+            amp = 3 + min(wv, 3) * 4
+            sea_cards.append(
+                f"<div class='sc' style='animation-delay:{i * .06:.2f}s'><div class='sn'>{_e1(label)}</div>"
+                f"<div class='sv' style='color:{col}'><bdi>{wv:.1f} {tr('م', 'm')}</bdi></div>"
+                f"<svg viewBox='0 0 200 30' preserveAspectRatio='none'><path d='M0 15 Q25 {15 - amp} 50 15 T100 15 T150 15 T200 15 T250 15 T300 15 V30 H0Z' fill='{col}' opacity='.25' class='wv'/>"
+                f"<path d='M0 18 Q25 {18 - amp * .7} 50 18 T100 18 T150 18 T200 18 T250 18 T300 18 V30 H0Z' fill='{col}' opacity='.45' class='wv w2'/></svg></div>")
         wind_note = ""
         if not now_df.empty and "Wind Dir" in now_df:
+            dirs = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
+            dirs_en = ["northerly", "northeasterly", "easterly", "southeasterly", "southerly", "southwesterly", "westerly", "northwesterly"]
+
+            def _cdir(part):
+                ang = math.degrees(math.atan2(np.sin(np.radians(part["Wind Dir"])).mean(), np.cos(np.radians(part["Wind Dir"])).mean())) % 360
+                idx = int((ang + 22.5) // 45) % 8
+                return dirs[idx] if _ar1 else dirs_en[idx]
             coast = now_df[now_df["Longitude"] < 55.2]
             oman = now_df[now_df["Longitude"] >= 56.1]
             if not coast.empty:
-                dirs = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
-                dirs_en = ["northerly", "northeasterly", "easterly", "southeasterly", "southerly", "southwesterly", "westerly", "northwesterly"]
-                idx = int((float(coast["Wind Dir"].mean()) + 22.5) // 45) % 8
-                wname = dirs[idx] if lang == "ar" else dirs_en[idx]
-                wind_note += tr(f"رياح الخليج {wname} {coast['Wind'].mean():.0f} كم/س. ", f"Gulf wind {wname} {coast['Wind'].mean():.0f} km/h. ")
+                wind_note += tr(f"رياح الخليج {_cdir(coast)} {coast['Wind'].mean():.0f} كم/س. ", f"Gulf wind {_cdir(coast)} {coast['Wind'].mean():.0f} km/h. ")
             if not oman.empty:
-                dirs = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
-                dirs_en = ["northerly", "northeasterly", "easterly", "southeasterly", "southerly", "southwesterly", "westerly", "northwesterly"]
-                idx = int((float(oman["Wind Dir"].mean()) + 22.5) // 45) % 8
-                wname = dirs[idx] if lang == "ar" else dirs_en[idx]
-                wind_note += tr(f"رياح بحر عُمان {wname} {oman['Wind'].mean():.0f} كم/س.", f"Gulf of Oman wind {wname} {oman['Wind'].mean():.0f} km/h.")
-        st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
-        if wind_note:
-            st.caption(wind_note)
+                wind_note += tr(f"رياح بحر عُمان {_cdir(oman)} {oman['Wind'].mean():.0f} كم/س.", f"Gulf of Oman wind {_cdir(oman)} {oman['Wind'].mean():.0f} km/h.")
+        st.markdown(f"""<style>
+.scg{{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;direction:{_dir1};text-align:{_al1}}}
+.sc{{background:linear-gradient(180deg,#f0f9ff,#fff);border:1px solid #bae6fd;border-radius:18px;padding:12px 14px 0;overflow:hidden;animation:dcIn .6s ease both}}
+.sn{{font-size:13px;font-weight:800;color:#0c4a6e}}.sv{{font-size:26px;font-weight:900}}
+.sc svg{{display:block;width:100%;height:30px;margin-top:4px}}
+.wv{{animation:wave 3s linear infinite}}.w2{{animation-duration:4.5s;animation-direction:reverse}}
+@keyframes wave{{from{{transform:translateX(0)}}to{{transform:translateX(-100px)}}}}
+</style><div class='scg'>{''.join(sea_cards)}</div>""" + (f"<div style='direction:{_dir1};text-align:{_al1};color:#475569;font-size:14px;margin-top:8px'>🧭 {wind_note}</div>" if wind_note else ""),
+                    unsafe_allow_html=True)
+        st.caption(tr("أعلى ارتفاع موج متوقع خلال 24 ساعة.", "Highest expected wave height in the next 24 hours."))
+
+    AI_CTX["home"] = (f"مؤشر الملاءمة {_score}/100. " + " ".join(f"{d_['title']}: {dashboard_ai.LEVELS[d_['level']][0]} — {d_['text']}" for d_ in _dec))
+
 
 
 def enhance_satellite_image(image_url: str) -> str:

@@ -1,0 +1,217 @@
+"""Home "command center" intelligence: decision cards for everyday activities,
+a 48-hour hazard ribbon, sector pulse summaries and the payload for the
+animated digital-twin map. Pure functions (no Streamlit).
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+HAZ_COLS = [
+    # column, ar, en, icon, colour
+    ("Storm Probability", "عواصف رعدية", "Thunderstorms", "⛈️", "#7c3aed"),
+    ("Drizzle Prob", "أمطار", "Rain", "🌧️", "#0284c7"),
+    ("Fog Probability", "ضباب", "Fog", "🌫️", "#64748b"),
+    ("Shamal Index", "غبار ورياح", "Dust & wind", "🌪️", "#d97706"),
+    ("AlKous Prob", "سحب الكوس", "Al-Kous", "☁️", "#0d9488"),
+]
+
+LEVELS = {  # level -> (ar, en, colour)
+    0: ("مناسب", "Good", "#16a34a"),
+    1: ("بحذر", "Caution", "#f59e0b"),
+    2: ("غير مناسب", "Avoid", "#dc2626"),
+}
+
+# rough outline of the UAE (lon, lat) for the schematic map — stylised, not a legal boundary
+UAE_OUTLINE: List[Tuple[float, float]] = [
+    (51.58, 24.26), (51.80, 24.05), (52.10, 23.98), (52.60, 24.20), (53.10, 24.12), (53.60, 24.05),
+    (54.05, 24.22), (54.30, 24.48), (54.50, 24.55), (54.68, 24.72), (54.90, 24.92), (55.12, 25.06), (55.30, 25.27),
+    (55.52, 25.47), (55.75, 25.63), (55.96, 25.83), (56.08, 26.06), (56.20, 25.95), (56.16, 25.70),
+    (56.27, 25.62), (56.36, 25.36), (56.37, 25.12), (56.37, 24.97), (56.20, 24.88), (56.05, 24.80),
+    (55.95, 24.60), (55.80, 24.30), (55.95, 24.10), (55.70, 23.95), (55.48, 23.60), (55.22, 23.10),
+    (55.20, 22.70), (54.20, 22.70), (52.58, 22.94), (51.58, 24.26),
+]
+
+
+def _window(df: pd.DataFrame, now: pd.Timestamp, hours: int) -> pd.DataFrame:
+    if df is None or df.empty or "TS" not in df:
+        return pd.DataFrame()
+    return df[(df["TS"] >= now.floor("h")) & (df["TS"] < now.floor("h") + pd.Timedelta(hours=hours))]
+
+
+def _when(ts: pd.Timestamp, now: pd.Timestamp, lang: str) -> str:
+    d = (ts.normalize() - now.normalize()).days
+    if lang == "ar":
+        day = "اليوم" if d == 0 else "غداً" if d == 1 else "بعد غد"
+        return f"{day} نحو {ts:%H:00}"
+    day = "today" if d == 0 else "tomorrow" if d == 1 else "in two days"
+    return f"{day} around {ts:%H:00}"
+
+
+def _peak(w: pd.DataFrame, col: str) -> Optional[pd.Series]:
+    if w.empty or col not in w or w[col].isna().all():
+        return None
+    return w.loc[w[col].idxmax()]
+
+
+def decisions(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None,
+              wave_max: Optional[float] = None) -> List[Dict]:
+    """Traffic-light advice for everyday activities over the next 12 hours."""
+    ar = lang == "ar"
+    label = label or (lambda s: s)
+    w = _window(df, now, 12)
+    if w.empty:
+        return []
+    out = []
+
+    # driving: visibility from fog and dust
+    vis = w.assign(_v=np.maximum(w["Fog Probability"], w["Shamal Index"] * 0.85))
+    r = vis.loc[vis["_v"].idxmax()]
+    v = float(r["_v"])
+    lvl = 2 if v >= 70 else 1 if v >= 40 else 0
+    cause = ("ضباب" if r["Fog Probability"] >= r["Shamal Index"] * 0.85 else "غبار") if ar else \
+        ("fog" if r["Fog Probability"] >= r["Shamal Index"] * 0.85 else "dust")
+    out.append({"key": "drive", "icon": "🚗", "title": "القيادة على الطرق" if ar else "Driving", "level": lvl, "score": v,
+                "text": (f"خطر تدني الرؤية بسبب {cause} {v:.0f}٪ في {label(r['Station'])} {_when(r['TS'], now, lang)}."
+                         if lvl else "الرؤية جيدة على الطرق خلال الساعات القادمة.") if ar else
+                        (f"Low-visibility risk from {cause} {v:.0f}% at {label(r['Station'])} {_when(r['TS'], now, lang)}."
+                         if lvl else "Good visibility on the roads over the coming hours.")})
+
+    # sea: gusts on the coast + wave height
+    coast = w[(w["Longitude"] < 55.6) & (w["Latitude"] > 24.0) | (w["Longitude"] > 56.2)]
+    g = _peak(coast if not coast.empty else w, "Gust")
+    gust = float(g["Gust"]) if g is not None else 0.0
+    wave = wave_max if wave_max is not None else 0.0
+    lvl = 2 if gust >= 45 or wave >= 2.0 else 1 if gust >= 30 or wave >= 1.2 else 0
+    out.append({"key": "sea", "icon": "🚤", "title": "الرحلات البحرية" if ar else "Sea trips", "level": lvl,
+                "score": max(gust / 60 * 100, wave / 2.5 * 100),
+                "text": (f"هبات حتى {gust:.0f} كم/س" + (f" وموج حتى {wave:.1f} م" if wave_max is not None else "")
+                         + (". يُنصح بتأجيل الرحلات الصغيرة." if lvl == 2 else ". تحلَّ بالحذر للقوارب الصغيرة." if lvl == 1 else ". البحر مناسب للأنشطة."))
+                if ar else (f"Gusts up to {gust:.0f} km/h" + (f", waves up to {wave:.1f} m" if wave_max is not None else "")
+                            + (". Postpone small-boat trips." if lvl == 2 else ". Small craft take care." if lvl == 1 else ". Fine for marine activities."))})
+
+    # outdoor exercise: coolest apparent hour in the next 12 h (national median)
+    hourly = w.groupby("TS")["Apparent Temp"].median()
+    if not hourly.empty:
+        best_ts = hourly.idxmin()
+        worst = float(hourly.max())
+        lvl = 2 if hourly.min() >= 40 else 1 if worst >= 38 else 0
+        out.append({"key": "sport", "icon": "🏃", "title": "الرياضة في الهواء الطلق" if ar else "Outdoor exercise",
+                    "level": lvl, "score": min(100, max(0, (worst - 25) * 5)),
+                    "text": (f"أفضل وقت {_when(best_ts, now, lang)} (إحساس {hourly.min():.0f}°)، وأعلى إحساس بالحرارة {worst:.0f}°."
+                             if ar else f"Best time {_when(best_ts, now, lang)} (feels {hourly.min():.0f}°); peak feels-like {worst:.0f}°.")})
+
+    # camping / desert: night wind, rain and cold inland
+    inland = w[(w["Longitude"].between(53.0, 56.0)) & (w["Latitude"] < 24.6)]
+    inland = inland if not inland.empty else w
+    wind_pk = float(inland["Gust"].max())
+    rain_pk = float(inland[["Drizzle Prob", "Storm Probability"]].max(axis=1).max())
+    tmin = float(inland["Temperature"].min())
+    lvl = 2 if wind_pk >= 45 or rain_pk >= 60 else 1 if wind_pk >= 30 or rain_pk >= 35 or tmin <= 10 else 0
+    out.append({"key": "camp", "icon": "⛺", "title": "التخييم والبر" if ar else "Camping & desert", "level": lvl,
+                "score": max(wind_pk / 60 * 100, rain_pk),
+                "text": (f"أدنى حرارة في البر {tmin:.0f}°، وهبات حتى {wind_pk:.0f} كم/س، وفرصة هطول {rain_pk:.0f}٪."
+                         if ar else f"Inland low {tmin:.0f}°, gusts to {wind_pk:.0f} km/h, rain chance {rain_pk:.0f}%.")})
+
+    # allergies / asthma: dust index
+    d = _peak(w, "Shamal Index")
+    dv = float(d["Shamal Index"]) if d is not None else 0.0
+    lvl = 2 if dv >= 65 else 1 if dv >= 35 else 0
+    out.append({"key": "health", "icon": "🫁", "title": "الحساسية والربو" if ar else "Allergy & asthma", "level": lvl, "score": dv,
+                "text": (f"مؤشر الغبار يبلغ {dv:.0f} في {label(d['Station'])} {_when(d['TS'], now, lang)}." if lvl and d is not None
+                         else "مستويات الغبار منخفضة، والهواء مناسب لأصحاب الحساسية.") if ar else
+                        (f"Dust index reaches {dv:.0f} at {label(d['Station'])} {_when(d['TS'], now, lang)}." if lvl and d is not None
+                         else "Low dust levels; good air for allergy sufferers.")})
+    return out
+
+
+def ribbon(df: pd.DataFrame, now: pd.Timestamp, hours: int = 48) -> Tuple[List[pd.Timestamp], Dict[str, List[float]]]:
+    """National maximum of every hazard for each of the next N hours."""
+    w = _window(df, now, hours)
+    if w.empty:
+        return [], {}
+    g = w.groupby("TS")
+    times = list(g.size().index)
+    return times, {c: [float(x) for x in g[c].max().reindex(times).fillna(0)] for c, *_ in HAZ_COLS if c in w}
+
+
+def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict[str, str]) -> List[Dict]:
+    """Per sector: temperature now, 24 h range, hourly sparkline, and the lead hazard."""
+    w = _window(df, now, 24)
+    if w.empty or "Sector" not in w:
+        return []
+    out = []
+    for sector, part in w.groupby("Sector"):
+        if sector == "متفرقة":
+            continue
+        hourly = part.groupby("TS")["Temperature"].mean()
+        first = part[part["TS"] == part["TS"].min()]
+        haz = {c: float(part[c].max()) for c, *_ in HAZ_COLS if c in part}
+        lead_c = max(haz, key=haz.get) if haz else None
+        lead = next((h for h in HAZ_COLS if h[0] == lead_c), None)
+        out.append({
+            "sector": sector if lang == "ar" else sector_en.get(sector, sector),
+            "now": float(first["Temperature"].mean()), "feels": float(first["Apparent Temp"].mean()),
+            "min": float(hourly.min()), "max": float(hourly.max()), "spark": [float(x) for x in hourly.values],
+            "wind": float(first["Wind"].mean()), "hum": float(first["Humidity"].mean()) if "Humidity" in first else None,
+            "lead": (lead[1] if lang == "ar" else lead[2]) if lead and haz[lead_c] >= 25 else None,
+            "lead_icon": lead[3] if lead and haz[lead_c] >= 25 else "✅",
+            "lead_val": haz.get(lead_c, 0.0) if lead_c else 0.0,
+            "lead_col": lead[4] if lead else "#16a34a",
+        })
+    return sorted(out, key=lambda r: -r["lead_val"])
+
+
+def twin_payload(df: pd.DataFrame, now: pd.Timestamp, label=None, hours: int = 24) -> Dict:
+    """Compact per-station, per-hour arrays for the client-side animated map."""
+    label = label or (lambda s: s)
+    w = _window(df, now, hours)
+    if w.empty:
+        return {"times": [], "stations": []}
+    times = sorted(w["TS"].unique())
+    w = w.assign(Hazard=w[[c for c, *_ in HAZ_COLS if c in w]].max(axis=1))
+    stations = []
+    for name, part in w.groupby("Station"):
+        part = part.set_index("TS").reindex(times)
+        if part["Temperature"].isna().all():
+            continue
+
+        def arr(col, nd=0):
+            return [None if pd.isna(v) else round(float(v), nd) for v in part[col]] if col in part else []
+
+        stations.append({"n": label(name), "lat": float(part["Latitude"].dropna().iloc[0]),
+                         "lon": float(part["Longitude"].dropna().iloc[0]),
+                         "t": arr("Temperature", 1), "w": arr("Wind"), "d": arr("Wind Dir"), "h": arr("Humidity"),
+                         "z": arr("Hazard")})
+    return {"times": [pd.Timestamp(t).strftime("%H:00") for t in times],
+            "days": [int((pd.Timestamp(t).normalize() - now.normalize()).days) for t in times],
+            "stations": stations}
+
+
+def national_now(df: pd.DataFrame, now: pd.Timestamp, label=None) -> Dict:
+    label = label or (lambda s: s)
+    w = _window(df, now, 1)
+    if w.empty:
+        return {}
+    hi, lo = w.loc[w["Temperature"].idxmax()], w.loc[w["Temperature"].idxmin()]
+    gu = w.loc[w["Gust"].idxmax()]
+    return {"tmax": float(hi["Temperature"]), "tmax_at": label(hi["Station"]),
+            "tmin": float(lo["Temperature"]), "tmin_at": label(lo["Station"]),
+            "gust": float(gu["Gust"]), "gust_at": label(gu["Station"]),
+            "hum": float(w["Humidity"].mean()) if "Humidity" in w else float("nan"),
+            "models": int(w["ModelsUsed"].max()) if "ModelsUsed" in w else 0,
+            "learned": float((w["Learned"].astype(str).str.len() > 0).mean() * 100) if "Learned" in w else 0.0,
+            "stations": int(w["Station"].nunique())}
+
+
+def overall_score(dec: List[Dict]) -> Tuple[int, str]:
+    """0–100 'weather friendliness' from the decision cards (100 = everything fine)."""
+    if not dec:
+        return 0, "#64748b"
+    penalty = sum({0: 0, 1: 12, 2: 26}[d["level"]] for d in dec)
+    s = max(0, 100 - penalty)
+    return s, ("#16a34a" if s >= 75 else "#f59e0b" if s >= 45 else "#dc2626")

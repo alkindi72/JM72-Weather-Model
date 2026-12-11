@@ -1376,6 +1376,11 @@ st.markdown(
     direction: {side} !important;
     text-align: {align} !important;
   }}
+  /* charts draw their own labels: an inherited rtl direction pushes axis text under the plot */
+  .js-plotly-plot, .js-plotly-plot *, .plot-container, .plot-container * {{
+    direction: ltr !important;
+    text-align: left !important;
+  }}
 </style>
 """,
     unsafe_allow_html=True,
@@ -2183,9 +2188,13 @@ with tab2:
                 for d in pd.date_range(fdf["TS"].min().normalize() + pd.Timedelta(days=1), fdf["TS"].max(), freq="D"):
                     heat.add_vline(x=d, line_color="#102a43", line_width=1.5)
                 heat.add_vline(x=now_ts, line_dash="dot", line_color="#dc2626")
+                day_ticks = list(pd.date_range(fdf["TS"].min().normalize(), fdf["TS"].max(), freq="D"))
+                day_ticks = [d for d in day_ticks if d >= fdf["TS"].min() - pd.Timedelta(hours=1)] or day_ticks
                 heat.update_layout(
                     height=330, margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)",
-                    xaxis=dict(type="date", tickformat="%a\n%H:00"), yaxis=dict(autorange="reversed", automargin=True),
+                    xaxis=dict(type="date", tickvals=[d + pd.Timedelta(hours=12) for d in day_ticks],
+                               ticktext=[(bulletin.WEEKDAYS_AR[d.weekday()] if lang == "ar" else d.strftime("%a")) + f" {d.day}" for d in day_ticks]),
+                    yaxis=dict(autorange="reversed", automargin=True, ticksuffix="  "),
                     font=dict(size=14),
                 )
                 st.plotly_chart(heat, use_container_width=True, config={"displayModeBar": False})

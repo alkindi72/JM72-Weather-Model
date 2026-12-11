@@ -13,7 +13,7 @@ import json
 import os
 import re
 import smtplib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email.header import Header
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -45,14 +45,16 @@ THRESHOLDS = {"storm": 65, "drizzle": 60, "fog": 50}
 
 
 def uae_now() -> datetime:
-    return datetime.utcnow() + timedelta(hours=4)
+    return datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=4)
 
 
 def load_emails() -> list[str]:
-    if not EMAIL_LIST.exists():
-        return []
+    """Recipients from the ALERT_RECIPIENTS secret (comma/newline separated) and/or email_list.txt."""
+    lines = os.environ.get("ALERT_RECIPIENTS", "").replace(",", "\n").splitlines()
+    if EMAIL_LIST.exists():
+        lines += EMAIL_LIST.read_text(encoding="utf-8").splitlines()
     found = []
-    for line in EMAIL_LIST.read_text(encoding="utf-8").splitlines():
+    for line in lines:
         found.extend(re.findall(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9-.]+", line))
     # preserve order, drop duplicates
     seen = set()
@@ -102,7 +104,12 @@ def fetch_forecast() -> list[dict]:
         "forecast_days": 2,
         "timezone": "Asia/Dubai",
     }
-    response = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=30)
+    key = os.environ.get("OPEN_METEO_API_KEY", "").strip()
+    url = "https://api.open-meteo.com/v1/forecast"
+    if key:  # commercial endpoint when a key is configured (same as the app)
+        url = "https://customer-api.open-meteo.com/v1/forecast"
+        params["apikey"] = key
+    response = requests.get(url, params=params, timeout=30)
     response.raise_for_status()
     data = response.json()
     if isinstance(data, dict):
@@ -210,7 +217,7 @@ def send_email(subject: str, html: str, recipients: list[str]) -> None:
 def main() -> int:
     recipients = load_emails()
     if not recipients:
-        print("No recipients in email_list.txt")
+        print("No recipients: set the ALERT_RECIPIENTS secret or add email_list.txt")
         return 0
 
     now = uae_now()
@@ -235,6 +242,7 @@ def main() -> int:
     }
 
     sent_any = False
+    failed = False
     for kind, (subject, title, body, color, threshold) in alerts.items():
         if kind in sent_today:
             print(f"Skip {kind}: already sent today")
@@ -249,8 +257,10 @@ def main() -> int:
         try:
             send_email(subject, html, recipients)
         except Exception as exc:
+            # keep going and still save state, so alerts already sent are not repeated next run
             print(f"Send failed for {kind}: {exc}")
-            return 1
+            failed = True
+            continue
         sent_today.add(kind)
         sent_any = True
         print(f"Sent {kind} to {len(recipients)} recipients")
@@ -261,7 +271,7 @@ def main() -> int:
     save_state(state)
     if not sent_any:
         print("No new alerts.")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

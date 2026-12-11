@@ -5,36 +5,18 @@ import json
 import math
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import re
+import hashlib
+
 import requests
 import streamlit as st
-import threading
-import time
-
-def _background_alert_checker():
-    """Runs every 10 minutes to check and send alerts even if no one visits the page."""
-    while True:
-        try:
-            time.sleep(600)  # 10 minutes
-            # Trigger alert logic by importing and calling if possible
-            # The main alert block already runs on each script execution
-            # This thread just ensures periodic wake-up
-            pass
-        except Exception:
-            pass
-
-# Start background checker once
-if not hasattr(st, "_alert_thread_started"):
-    t = threading.Thread(target=_background_alert_checker, daemon=True)
-    t.start()
-    st._alert_thread_started = True
-
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -415,9 +397,14 @@ def om_params(params: Dict[str, Any]) -> Dict[str, Any]:
 
 def om_get(url: str, params: Dict[str, Any], timeout: int = 20):
     return requests.get(url, params=om_params(params), timeout=timeout)
-    return requests.get(url, params=params, timeout=timeout)
 
 
+def utc_now() -> datetime:
+    """Naive UTC now (replaces deprecated datetime.utcnow)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
 def fetch_live(stations: Dict[str, Dict], cycle: str) -> Tuple[bool, Any]:
     """Fetch ECMWF, GFS, ICON separately via commercial API and return per-station model data."""
     models = ("ecmwf_ifs", "gfs_seamless", "icon_seamless")
@@ -478,6 +465,10 @@ def observed_fog_stations() -> set:
     return fogged
 
 
+TS_PATTERN = re.compile(r"(?:^|\s)(?:[+-]|VC)?(?:TS[A-Z]*|\S*CB\b|\S*TCU\b)")
+
+
+@st.cache_data(ttl=600, show_spinner=False)
 def has_observed_storm() -> bool:
     """True only if a current METAR reports thunderstorms or CB."""
     try:
@@ -490,7 +481,9 @@ def has_observed_storm() -> bool:
             return False
         for item in r.json():
             raw = (item.get("rawOb") or "").upper()
-            if any(code in raw for code in ("TS", "TSRA", "VCTS", "+TS", "CB", "TCU")):
+            # Skip the station/time header and match whole weather/cloud groups only
+            body = " " + " ".join(raw.split()[2:])
+            if TS_PATTERN.search(body):
                 return True
     except Exception:
         pass
@@ -516,8 +509,8 @@ def fetch_oni() -> Tuple[bool, Any]:
 
 
 st_autorefresh(interval=15 * 60 * 1000, key="data_refresh")
-uae_now = datetime.utcnow() + timedelta(hours=4)
-cycle = gfs_cycle(datetime.utcnow())
+uae_now = utc_now() + timedelta(hours=4)
+cycle = gfs_cycle(utc_now())
 bulletin_day = (uae_now - timedelta(hours=5)).strftime("%Y-%m-%d")
 base = uae_now.replace(minute=0, second=0, microsecond=0)
 timeline = [base + timedelta(hours=i) for i in range(24 * 5)]
@@ -528,8 +521,6 @@ for dt in timeline:
     if label not in dates:
         dates.append(label)
 
-with st.spinner("يجمع 71wm القراءات حسب آخر دورة نموذج..."):
-    ok, live = fetch_live(STATIONS, cycle)
 
 def compute_probs(hourly, api_times, name, coords, dt):
     temp = app = 35.0
@@ -671,66 +662,82 @@ def compute_probs(hourly, api_times, name, coords, dt):
         "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir
     }
 
-rows: List[Dict[str, Any]] = []
-if ok and isinstance(live, dict):
-    for name, coords in STATIONS.items():
-        zone = "Inland" if coords["type"] in ("Inland", "Desert") else coords["type"]
-        station_models = live.get(name) or {}
-        if not station_models:
-            continue
-        # Collect probabilities from each available model
-        time_probs: Dict[str, List] = {}
-        for model_name, station_data in station_models.items():
-            hourly = (station_data.get("hourly") or {})
-            times = hourly.get("time") or []
-            if not times:
-                continue
-            api_times = [datetime.fromisoformat(t).replace(tzinfo=None) for t in times]
-            for dt_str, dt in zip(timeline_str, timeline):
-                p = compute_probs(hourly, api_times, name, coords, dt)
-                time_probs.setdefault(dt_str, []).append((dt, p))
-        for dt_str, items in time_probs.items():
-            if not items:
-                continue
-            dt = items[0][0]
-            probs = [item[1] for item in items]
-            # Separate by model preference
-            ecmwf_storms = [p["storm"] for p in probs if any("ecmwf" in str(k) for k in station_models)]
-            icon_rains = [p["drizzle"] for p in probs if any("icon" in str(k) for k in station_models)]
-            all_storms = [p["storm"] for p in probs]
-            all_drizzles = [p["drizzle"] for p in probs]
-            # ECMWF primary for storms, ICON primary for rain
-            storm_val = (sum(ecmwf_storms) / len(ecmwf_storms)) if ecmwf_storms else (sum(all_storms) / max(1, len(all_storms)))
-            drizzle_val = (sum(icon_rains) / len(icon_rains)) if icon_rains else (sum(all_drizzles) / max(1, len(all_drizzles)))
-            # Topographic boost
-            elev = ELEVATION.get(name, 0)
-            if coords["lon"] >= 55.9 and elev >= 400:
-                storm_val = min(90, storm_val * 1.25 + 6)
-                drizzle_val = min(85, drizzle_val * 1.15 + 4)
-            elif 55.4 <= coords["lon"] <= 56.0 and 24.3 <= coords["lat"] <= 25.1:
-                storm_val = min(75, storm_val * 1.1 + 3)
-            else:
-                storm_val *= 0.55
-                drizzle_val *= 0.6
-            avg = lambda k: sum(p[k] for p in probs) / len(probs)
-            agree_storm = sum(1 for p in probs if p["storm"] >= 70)
-            agree_fog = sum(1 for p in probs if p["fog"] >= 75)
-            agree_shamal = sum(1 for p in probs if p["shamal"] >= 60)
-            agree_drizzle = sum(1 for p in probs if p["drizzle"] >= 50)
-            agreement = max(agree_storm, agree_fog, agree_shamal, agree_drizzle)
-            rows.append({
-                "Time": dt_str, "DateOnly": f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')}",
-                "Station": name, "Sector": sector_of(name), "Zone": zone,
-                "Latitude": coords["lat"], "Longitude": coords["lon"],
-                "Storm Probability": round(storm_val), "Fog Probability": round(avg("fog")),
-                "AlKous Prob": round(avg("alkous")), "Drizzle Prob": round(drizzle_val),
-                "Shamal Index": round(avg("shamal")), "Temperature": round(avg("temp"), 1),
-                "Apparent Temp": round(avg("app"), 1), "Humidity": round(avg("rh")),
-                "Wind": round(avg("wind"), 1), "Gust": round(avg("gust"), 1), "Wind Dir": round(avg("wind_dir")),
-                "Agreement": agreement, "ModelsUsed": len(probs),
-            })
+@st.cache_data(ttl=1800, show_spinner=False)
+def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
+    """Fetch the three models once and turn them into the station/time table.
 
-df = pd.DataFrame(rows)
+    Cached per model cycle and per hour, so button clicks and reruns do not
+    repeat ~13k probability calculations and three API calls.
+    """
+    timeline = [base + timedelta(hours=i) for i in range(24 * 5)]
+    timeline_str = [f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')} - {dt.strftime('%H:%M')}" for dt in timeline]
+    ok, live = fetch_live(STATIONS, cycle)
+    rows: List[Dict[str, Any]] = []
+    if ok and isinstance(live, dict):
+        for name, coords in STATIONS.items():
+            zone = "Inland" if coords["type"] in ("Inland", "Desert") else coords["type"]
+            station_models = live.get(name) or {}
+            if not station_models:
+                continue
+            # Collect probabilities from each available model
+            time_probs: Dict[str, List] = {}
+            for model_name, station_data in station_models.items():
+                hourly = (station_data.get("hourly") or {})
+                times = hourly.get("time") or []
+                if not times:
+                    continue
+                api_times = [datetime.fromisoformat(t).replace(tzinfo=None) for t in times]
+                for dt_str, dt in zip(timeline_str, timeline):
+                    p = compute_probs(hourly, api_times, name, coords, dt)
+                    p["model"] = model_name
+                    time_probs.setdefault(dt_str, []).append((dt, p))
+            for dt_str, items in time_probs.items():
+                if not items:
+                    continue
+                dt = items[0][0]
+                probs = [item[1] for item in items]
+                # Separate by model preference
+                ecmwf_storms = [p["storm"] for p in probs if "ecmwf" in p["model"]]
+                icon_rains = [p["drizzle"] for p in probs if "icon" in p["model"]]
+                all_storms = [p["storm"] for p in probs]
+                all_drizzles = [p["drizzle"] for p in probs]
+                # ECMWF primary for storms, ICON primary for rain
+                storm_val = (sum(ecmwf_storms) / len(ecmwf_storms)) if ecmwf_storms else (sum(all_storms) / max(1, len(all_storms)))
+                drizzle_val = (sum(icon_rains) / len(icon_rains)) if icon_rains else (sum(all_drizzles) / max(1, len(all_drizzles)))
+                # Topographic boost
+                elev = ELEVATION.get(name, 0)
+                if coords["lon"] >= 55.9 and elev >= 400:
+                    storm_val = min(90, storm_val * 1.25 + 6)
+                    drizzle_val = min(85, drizzle_val * 1.15 + 4)
+                elif 55.4 <= coords["lon"] <= 56.0 and 24.3 <= coords["lat"] <= 25.1:
+                    storm_val = min(75, storm_val * 1.1 + 3)
+                else:
+                    storm_val *= 0.55
+                    drizzle_val *= 0.6
+                avg = lambda k: sum(p[k] for p in probs) / len(probs)
+                agree_storm = sum(1 for p in probs if p["storm"] >= 70)
+                agree_fog = sum(1 for p in probs if p["fog"] >= 75)
+                agree_shamal = sum(1 for p in probs if p["shamal"] >= 60)
+                agree_drizzle = sum(1 for p in probs if p["drizzle"] >= 50)
+                agreement = max(agree_storm, agree_fog, agree_shamal, agree_drizzle)
+                rows.append({
+                    "Time": dt_str, "DateOnly": f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')}",
+                    "Station": name, "Sector": sector_of(name), "Zone": zone,
+                    "Latitude": coords["lat"], "Longitude": coords["lon"],
+                    "Storm Probability": round(storm_val), "Fog Probability": round(avg("fog")),
+                    "AlKous Prob": round(avg("alkous")), "Drizzle Prob": round(drizzle_val),
+                    "Shamal Index": round(avg("shamal")), "Temperature": round(avg("temp"), 1),
+                    "Apparent Temp": round(avg("app"), 1), "Humidity": round(avg("rh")),
+                    "Wind": round(avg("wind"), 1), "Gust": round(avg("gust"), 1), "Wind Dir": round(avg("wind_dir")),
+                    "Agreement": agreement, "ModelsUsed": len(probs),
+                })
+
+    return ok, live, pd.DataFrame(rows)
+
+
+with st.spinner("يجمع 71wm القراءات حسب آخر دورة نموذج..."):
+    ok, live, df = build_frame(cycle, base)
+df = df.copy()
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def ai_sector_bias() -> dict:
@@ -743,7 +750,7 @@ def ai_sector_bias() -> dict:
         votes = []
         for model in ("ecmwf_ifs", "ecmwf_aifs025_single"):
             try:
-                response = requests.get(
+                response = om_get(
                     om_url("forecast"),
                     params={"latitude": lat, "longitude": lon, "hourly": "precipitation", "models": model, "forecast_days": 2, "timezone": "Asia/Dubai"},
                     timeout=20,
@@ -1033,10 +1040,12 @@ if not df.empty:
             f"{title_en}: {phase}{verb_en} over {joiner.join(found_areas)}. From {min(starts)} until {max(ends)}.{extra}",
         ))
 
-def sea_alerts():
-    points = {"الخليج قرب أبوظبي": (24.50, 54.35), "عمق الخليج": (25.20, 53.40), "بحر عُمان قرب الفجيرة": (25.15, 56.45), "عمق بحر عُمان": (25.00, 57.20)}
+@st.cache_data(ttl=3600, show_spinner=False)
+def sea_alert_data() -> List[Tuple[str, float, bool]]:
+    """Raw sea-state peaks (name, peak metres, already high now). Language-free so it caches safely."""
+    points ={"الخليج قرب أبوظبي": (24.50, 54.35), "عمق الخليج": (25.20, 53.40), "بحر عُمان قرب الفجيرة": (25.15, 56.45), "عمق بحر عُمان": (25.00, 57.20)}
     try:
-        response = requests.get(
+        response = om_get(
             om_url("marine"),
             params={
                 "latitude": ",".join(str(v[0]) for v in points.values()),
@@ -1052,19 +1061,32 @@ def sea_alerts():
         rows = payload if isinstance(payload, list) else [payload]
     except Exception:
         return []
-    lines = []
+    found = []
     for (name, _), row in zip(points.items(), rows):
         hourly = row.get("hourly") or {}
         heights = hourly.get("wave_height") or []
         upcoming = [safe_num(h, 0) for h in heights[:7]]
         if not upcoming or max(upcoming) < 1.0:
             continue
-        peak = max(upcoming)
+        found.append((name, max(upcoming), upcoming[0] >= 1.0))
+    return found
+
+
+SEA_POINT_EN = {
+    "الخليج قرب أبوظبي": "Gulf near Abu Dhabi",
+    "عمق الخليج": "Offshore Gulf",
+    "بحر عُمان قرب الفجيرة": "Sea of Oman near Fujairah",
+    "عمق بحر عُمان": "Offshore Sea of Oman",
+}
+
+
+def sea_alerts() -> List[str]:
+    lines = []
+    for name, peak, now_high in sea_alert_data():
         feet = peak * 3.28084
-        when = "الآن" if upcoming[0] >= 1.0 else "خلال 6 ساعات"
         lines.append(tr(
-            f"تحذير اضطراب بحر — {when}: {name}، ارتفاع الموج {feet:.0f} قدم ({peak:.1f} م).",
-            f"Sea warning — {when}: {name}, waves {feet:.0f} ft ({peak:.1f} m).",
+            f"تحذير اضطراب بحر — {'الآن' if now_high else 'خلال 6 ساعات'}: {name}، ارتفاع الموج {feet:.0f} قدم ({peak:.1f} م).",
+            f"Sea warning — {'now' if now_high else 'within 6 hours'}: {SEA_POINT_EN.get(name, name)}, waves {feet:.0f} ft ({peak:.1f} m).",
         ))
     return lines
 
@@ -1074,7 +1096,7 @@ alerts.extend(sea_alerts())
 def fetch_nowcast() -> Tuple[bool, Any]:
     points = {"ناهل": (24.616, 55.575), "الفقع": (24.716, 55.620), "العجبان": (24.600, 55.300), "سويحان": (24.466, 55.330), "الشويب": (24.780, 55.800), "مسافي": (25.310, 56.160), "العين": (24.220, 55.760)}
     try:
-        response = requests.get(
+        response = om_get(
             om_url("forecast"),
             params={
                 "latitude": ",".join(str(v[0]) for v in points.values()),
@@ -1108,7 +1130,6 @@ badge = len(alerts)
 try:
     state_path = "/tmp/71wm_alert_state.txt"
     # Language-independent key: based only on alert count and numeric content
-    import hashlib, re
     stable_parts = []
     for a in alerts:
         # extract numbers and key weather words only
@@ -1124,10 +1145,7 @@ try:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         requests.post(
-            "https://ntfy.sh/71wm-alkindi-uae",
-            # Note: for alerts to work while the app is asleep, use an external cron
-            # (e.g. cron-job.org) that calls: python check_alerts.py every 15-30 min
-
+            f"https://ntfy.sh/{os.getenv('NTFY_TOPIC', '71wm-alkindi-uae')}",
             data=message.encode("utf-8"),
             headers=headers,
             timeout=8,
@@ -1186,7 +1204,7 @@ def fetch_wave_points() -> pd.DataFrame:
         "خورفكان": (25.35, 56.45), "كلباء": (25.00, 56.45),
     }
     try:
-        response = requests.get(
+        response = om_get(
             om_url("marine"),
             params={
                 "latitude": ",".join(str(v[0]) for v in points.values()),
@@ -2091,7 +2109,7 @@ def fetch_on_this_day(month: int, day: int) -> Tuple[bool, Any]:
     }
     names = list(spots)
     try:
-        response = requests.get(
+        response = om_get(
             om_url("archive"),
             params={
                 "latitude": ",".join(str(v[0]) for v in spots.values()),
@@ -2205,7 +2223,7 @@ with tab7:
 with tab8:
     st.markdown(tr("#### بوابة الثقافة", "#### Culture Portal"))
     try:
-        almanac = pd.read_csv("climate_yearly_almanac_till_dec_20252.csv", header=1)
+        almanac = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "climate_yearly_almanac_till_dec_20252.csv"), header=1)
         row = almanac[(almanac["month"].astype(str).str.lower() == uae_now.strftime("%B").lower()) & (almanac["month_day"].astype(int) == uae_now.day)]
     except Exception:
         row = pd.DataFrame()

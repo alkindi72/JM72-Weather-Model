@@ -6,9 +6,9 @@ Add this as a Cron Job in Render dashboard:
 - Schedule: */15 * * * *   (every 15 minutes)
 """
 import os, sys, requests
-from datetime import datetime
+from datetime import datetime, timezone
 
-print(f"[{datetime.utcnow().isoformat()}Z] Running alert check...")
+print(f"[{datetime.now(timezone.utc).isoformat()}] Running alert check...")
 
 # Wake the main app by requesting it (keeps it warm and triggers alert logic)
 APP_URL = os.getenv("APP_URL", "https://jm72-weather-model.onrender.com")

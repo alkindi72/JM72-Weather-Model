@@ -412,6 +412,24 @@ def evaluate(fp: Dict, v: Dict, hour: int, month: int) -> Dict:
             "why": {"storm": ws, "kous": wk, "fog": wf, "shamal": wd}}
 
 
+def rain_prob(storm: float, precip_prob: float, kous_drizzle: float, lat: float, lon: float) -> float:
+    """Rain probability: the models' precipitation signal, raised where convection or Al-Kous drizzle is expected."""
+    factor = 0.82 if (lat <= 24.2 or lon >= 54.5) else 0.6
+    r = precip_prob * factor
+    if storm >= 35:
+        r = max(r, storm * (0.6 if precip_prob >= 10 else 0.38))
+    return float(min(90.0, max(r, kous_drizzle)))
+
+
+def station_class(fp: Dict) -> str:
+    """Calibration class: east coast / east slopes, interior, or Gulf coast."""
+    if fp["side"] == "east" and fp["d_oman"] < 40:
+        return "east"
+    if fp["d_gulf"] > 35 or fp["elev"] > 250:
+        return "inland"
+    return "coast"
+
+
 REASONS = {
     "instability": ("طاقة عدم استقرار كافية", "enough instability"),
     "cin": ("طبقة مثبّطة تكبح الحمل", "a capping layer holds convection back"),

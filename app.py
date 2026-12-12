@@ -30,6 +30,7 @@ import learner
 import culture
 import dashboard_ai
 import terrain_ai
+import calibrate
 import home_views
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
@@ -763,6 +764,21 @@ def terrain_profiles() -> Tuple[Dict[str, Dict], bool]:
 _TERRAIN_RUN = None
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_calibration() -> Optional[Dict]:
+    """Coefficients learned from airport observations (calibration.json, refreshed monthly by GitHub Actions)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calibration.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            cal = json.load(fh)
+        return cal if cal.get("results") else None
+    except Exception:
+        return None
+
+
+_CAL_RUN = "unset"
+
+
 def compute_probs(hourly, api_times, name, coords, dt):
     """Terrain-aware probabilities of thunderstorms, rain, fog, Al-Kous and wind-raised dust for one model/hour."""
     temp = app = 35.0
@@ -811,13 +827,18 @@ def compute_probs(hourly, api_times, name, coords, dt):
         res = terrain_ai.evaluate(fp, v, dt.hour, dt.month)
         storm, fog, alkous, shamal = res["storm"], res["fog"], res["kous"], res["shamal"]
         why = res["why"]
-        # rain: the models' own precipitation signal, raised where convection or Al-Kous drizzle is expected
-        rain_factor = 0.82 if (coords["lat"] <= 24.2 or coords["lon"] >= 54.5) else 0.6
-        drizzle = precip_prob * rain_factor
-        if storm >= 35:
-            drizzle = max(drizzle, storm * (0.6 if precip_prob >= 10 else 0.38))
-        drizzle = max(drizzle, res["kous_drizzle"])
-        drizzle = float(np.clip(drizzle, 0, 90))
+        drizzle = terrain_ai.rain_prob(storm, precip_prob, res["kous_drizzle"], coords["lat"], coords["lon"])
+        # Phase 2: map each physical index to an observed frequency (learned at the airports)
+        global _CAL_RUN
+        if _CAL_RUN == "unset":
+            _CAL_RUN = load_calibration()
+        if _CAL_RUN:
+            cls = terrain_ai.station_class(fp)
+            storm = calibrate.apply(_CAL_RUN, "storm", storm, cls)
+            drizzle = calibrate.apply(_CAL_RUN, "rain", drizzle, cls)
+            fog = calibrate.apply(_CAL_RUN, "fog", fog, cls)
+            alkous = calibrate.apply(_CAL_RUN, "kous", alkous, cls)
+            shamal = calibrate.apply(_CAL_RUN, "dust", shamal, cls)
     except Exception:
         pass
     return {
@@ -3994,6 +4015,61 @@ with tab7:
                 st.markdown(f"<div class='sec-mini'>{tr('أبرز ما يقرؤه المحرك خلال 24 ساعة', 'What the engine sees in the next 24 hours')}</div>"
                             f"<div class='ai-card'><ul style='margin:0;padding-inline-start:1.2rem;line-height:2'>{''.join(lines)}</ul></div>",
                             unsafe_allow_html=True)
+        # ---------------- Phase 2: verification against observations ----------------
+        _cal = load_calibration()
+        st.markdown(f"<div class='sec-title' style='margin-top:18px'><span>📏</span>{tr('التحقق من الدقة والمعايرة بالرصد', 'Verified accuracy and calibration')}</div>"
+                    f"<div class='sec-sub'>{tr('نطابق كل ساعة توقع مؤرشفة مع ما رصدته المطارات فعلاً، ثم نعاير كل مؤشر ليطابق الواقع، ونختبر النتيجة على أحدث فترة لم يرها التدريب.', 'Every archived forecast hour is matched with what the airports reported; each index is calibrated to reality and tested on the most recent period the fit never saw.')}</div>",
+                    unsafe_allow_html=True)
+        if not _cal:
+            st.info(tr("لم تُدرَّب المعايرة بعد. شغّل سير العمل «71wm Calibration» من تبويب Actions في GitHub (Run workflow)، وسيكتب الملف calibration.json تلقائياً ويتحدث شهرياً. حتى ذلك الحين تُعرض المؤشرات الفيزيائية دون معايرة.",
+                       "Calibration has not been trained yet. Run the “71wm Calibration” workflow from the GitHub Actions tab (Run workflow); it writes calibration.json and refreshes monthly. Until then the physical indices are shown uncalibrated."))
+        else:
+            ph_lbl = {"storm": tr("⛈️ العواصف الرعدية", "⛈️ Thunderstorms"), "rain": tr("🌧️ الأمطار", "🌧️ Rain"), "fog": tr("🌫️ الضباب", "🌫️ Fog"),
+                      "dust": tr("🌪️ الغبار", "🌪️ Dust"), "kous": tr("☁️ الكوس", "☁️ Al-Kous")}
+            st.caption(tr(f"آخر تدريب: {_cal.get('trained_at', '—')} · الفترة {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} مطارات · التقسيم الزمني للاختبار عند {str(_cal.get('split_at', ''))[:10]}",
+                          f"Last trained: {_cal.get('trained_at', '—')} · period {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} airports · test split at {str(_cal.get('split_at', ''))[:10]}"))
+
+            def _fmt(x, pct=False):
+                if x is None or x != x:
+                    return "—"
+                return f"{x * 100:.0f}%" if pct else f"{x:+.2f}"
+            cards = []
+            for ph, r_ in _cal["results"].items():
+                t_ = r_["test"]
+                b_raw, b_cal = t_.get("bss_raw"), t_.get("bss_cal")
+                better = b_cal is not None and b_raw is not None and b_cal > b_raw
+                col = "#16a34a" if (b_cal or -1) > 0.05 else ("#f59e0b" if (b_cal or -1) > -0.02 else "#dc2626")
+                cards.append(
+                    f"<div class='ai-card' style='border-top:4px solid {col}'><b>{ph_lbl.get(ph, ph)}</b>"
+                    f"<div style='font-size:12.5px;opacity:.8'>{tr('أحداث مرصودة', 'observed events')}: <bdi>{r_['events_total']}</bdi> · "
+                    f"{tr('اختبار', 'test')}: <bdi>{r_['events_test']}</bdi></div>"
+                    f"<div style='display:flex;gap:14px;margin-top:8px'><div><div style='font-size:11.5px;opacity:.75'>{tr('مهارة قبل', 'Skill before')}</div>"
+                    f"<div style='font-size:22px;font-weight:900'><bdi>{_fmt(b_raw)}</bdi></div></div>"
+                    f"<div><div style='font-size:11.5px;opacity:.75'>{tr('مهارة بعد المعايرة', 'Skill after')}</div>"
+                    f"<div style='font-size:22px;font-weight:900;color:{col}'><bdi>{_fmt(b_cal)}</bdi></div></div></div>"
+                    f"<div style='font-size:12.5px;margin-top:6px'>{tr('اكتشاف', 'Detected')} <bdi>{_fmt(t_['cal']['pod'], True)}</bdi> · "
+                    f"{tr('إنذار كاذب', 'False alarms')} <bdi>{_fmt(t_['cal']['far'], True)}</bdi> · CSI <bdi>{_fmt(t_['cal']['csi'], True)}</bdi></div>"
+                    f"<div style='font-size:11.5px;opacity:.7;margin-top:4px'>{('✅ ' + tr('المعايرة حسّنت الدقة', 'calibration improved accuracy')) if better else ('• ' + tr('دون تحسن واضح بعد', 'no clear gain yet'))}</div></div>")
+            st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
+            st.caption(tr("المهارة (Brier Skill Score): 0 = مثل المعدل المناخي، وكل ما فوق الصفر أفضل منه، و1 = توقع مثالي. الاكتشاف والإنذار الكاذب محسوبان على فترة الاختبار فقط.",
+                          "Skill (Brier Skill Score): 0 = as good as climatology, above 0 is better, 1 = perfect. Detection and false alarms are computed on the test period only."))
+            ph_pick = st.selectbox(tr("منحنى الموثوقية", "Reliability diagram"), list(_cal["results"]), format_func=lambda k: ph_lbl.get(k, k), key="cal_rel")
+            tst = _cal["results"][ph_pick]["test"]
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(color="#94a3b8", dash="dash"), name=tr("مثالي", "Perfect")))
+            for key_, nm, colr in (("reliability_raw", tr("قبل المعايرة", "Before"), "#f97316"), ("reliability_cal", tr("بعد المعايرة", "After"), "#0284c7")):
+                pts = tst.get(key_) or []
+                if pts:
+                    fig.add_trace(go.Scatter(x=[p_["p"] for p_ in pts], y=[p_["obs"] for p_ in pts], mode="lines+markers", name=nm,
+                                             line=dict(color=colr, width=3), marker=dict(size=[6 + min(14, p_["n"] ** 0.35) for p_ in pts]),
+                                             hovertemplate="%{x:.0%} → %{y:.0%}<extra></extra>"))
+            fig.update_layout(height=360, margin=dict(l=10, r=10, t=30, b=10), xaxis=dict(title=tr("الاحتمال المتوقع", "Forecast probability"), tickformat=".0%", range=[0, 1]),
+                              yaxis=dict(title=tr("التكرار المرصود فعلاً", "Observed frequency"), tickformat=".0%", range=[0, 1]),
+                              legend=dict(orientation="h", y=1.08), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption(tr("كلما اقترب المنحنى من الخط المنقط كان الاحتمال صادقاً: إذا قال الموقع 30٪ حدثت الظاهرة فعلاً في نحو 30٪ من المرات.",
+                          "The closer to the dashed line, the more honest the probability: when the site says 30 %, the event happened about 30 % of the time."))
+
         side_lbl = {"east": tr("شرق الحجر", "East of Hajar"), "west": tr("غرب الحجر", "West of Hajar")}
         surf_lbl = {"mountain": tr("جبلي", "Mountain"), "urban": tr("حضري", "Urban"), "sabkha": tr("سبخة", "Sabkha"),
                     "dunes": tr("كثبان", "Dunes"), "gravel": tr("سهل حصوي", "Gravel plain")}

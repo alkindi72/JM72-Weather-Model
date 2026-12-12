@@ -1,0 +1,368 @@
+"""Phase 2: learn from observations.
+
+Trains the terrain-aware indices of terrain_ai.py against what UAE airports actually reported,
+and verifies them honestly on a period the fit never saw.
+
+Data
+  * Observations: routine/special METARs of 8 airports from the Iowa Environmental Mesonet archive
+    (present weather codes, visibility, cloud layers, wind).
+  * Forecasts: the archived model forecasts for the same hours and places
+    (Open-Meteo Historical Forecast API, same variables the live site uses).
+
+Events (per airport-hour, local time)
+  storm  thunderstorm (TS in the weather codes)
+  rain   rain / drizzle / showers (RA, DZ, SH*)
+  fog    fog (FG, not shallow/patches) or visibility < 1 km with mist
+  dust   dust/sand (DU, SA, BLDU, BLSA, DS, SS, PO) or haze with visibility <= 5 km
+  kous   broken/overcast/vertical-visibility layer at or below 2,500 ft with an E-SE wind (60-170°)
+
+Method
+  For each phenomenon, a regularised logistic calibration
+      logit(p) = a + b * logit(index/100) + c_inland + c_east
+  pulled toward the identity (a=0, b=1, no class offsets) when events are few, so rare events
+  cannot produce wild coefficients. The fit uses the older 70 % of the record; the newest 30 %
+  is held out to report Brier scores (raw index, calibrated, climatology), reliability and
+  POD / FAR / CSI. The deployed coefficients are then refitted on the whole record.
+
+Run:  python calibrate.py --years 4            (writes calibration.json)
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import math
+import os
+import re
+import sys
+from datetime import date, datetime, timedelta, timezone
+from typing import Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+import terrain_ai
+
+AIRPORTS = {
+    "OMAA": ("مطار أبوظبي", "Abu Dhabi", 24.433, 54.6511), "OMAD": ("مطار البطين", "Al Bateen", 24.4283, 54.4581),
+    "OMDB": ("مطار دبي", "Dubai", 25.2539, 55.3656), "OMDW": ("مطار آل مكتوم", "Al Maktoum", 24.897, 55.161),
+    "OMSJ": ("مطار الشارقة", "Sharjah", 25.3286, 55.5172), "OMRK": ("مطار رأس الخيمة", "Ras Al Khaimah", 25.6135, 55.9388),
+    "OMFJ": ("مطار الفجيرة", "Fujairah", 25.1122, 56.324), "OMAL": ("مطار العين", "Al Ain", 24.2617, 55.6092),
+}
+KINDS = {"OMAA": "Coast", "OMAD": "Coast", "OMDB": "Coast", "OMDW": "Coast", "OMSJ": "Coast", "OMRK": "Coast",
+         "OMFJ": "Coast", "OMAL": "Inland"}
+PHENOMENA = ("storm", "rain", "fog", "dust", "kous")
+CLASSES = ("coast", "inland", "east")
+IEM = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
+CORE = ("temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,cape,winddirection_10m,windspeed_10m,"
+        "windgusts_10m,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_500hPa,temperature_850hPa,"
+        "temperature_500hPa,cloudcover_low,precipitation_probability,visibility")
+EXTRA = ("lifted_index,convective_inhibition,boundary_layer_height,total_column_integrated_water_vapour,windspeed_925hPa,"
+         "winddirection_925hPa,windspeed_850hPa,winddirection_850hPa,windspeed_700hPa,winddirection_700hPa,"
+         "relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm,precipitation")
+
+
+# ---------------------------------------------------------------------------
+# Observations → events
+# ---------------------------------------------------------------------------
+def metar_url_params(code: str, start: date, end: date) -> List[Tuple[str, str]]:
+    return [("station", code)] + [("data", d) for d in ("tmpf", "dwpf", "drct", "sknt", "vsby", "skyc1", "skyc2", "skyc3",
+                                                          "skyl1", "skyl2", "skyl3", "wxcodes")] + [
+        ("year1", str(start.year)), ("month1", str(start.month)), ("day1", str(start.day)),
+        ("year2", str(end.year)), ("month2", str(end.month)), ("day2", str(end.day)),
+        ("tz", "Etc/UTC"), ("format", "onlycomma"), ("latlon", "no"), ("missing", "M"), ("trace", "T"),
+        ("direct", "no"), ("report_type", "3"), ("report_type", "4")]
+
+
+
+
+def _tokens(wx: str) -> List[str]:
+    return [t for t in str(wx or "").replace("M", " ").split() if t]
+
+
+def label_events(obs: pd.DataFrame) -> pd.DataFrame:
+    """IEM CSV rows -> one row per station and local hour with 0/1 events."""
+    df = obs.copy()
+    df["valid"] = pd.to_datetime(df["valid"], utc=True)
+    df["hour"] = (df["valid"].dt.tz_convert("Asia/Dubai").dt.tz_localize(None)).dt.floor("h")
+    vs = pd.to_numeric(df.get("vsby"), errors="coerce")             # statute miles
+    wx = df.get("wxcodes", pd.Series("", index=df.index)).fillna("").astype(str)
+    drct = pd.to_numeric(df.get("drct"), errors="coerce")
+
+    def has(row_wx: str, codes, exclude_prefix=()) -> bool:
+        for t in _tokens(row_wx):
+            core = t.lstrip("+-")
+            if core.startswith("VC") and "TS" not in codes:
+                continue
+            if any(core.startswith(p) for p in exclude_prefix):
+                continue
+            if any(c in core for c in codes):
+                return True
+        return False
+
+    df["storm"] = wx.map(lambda w: has(w, ("TS",)))
+    df["rain"] = wx.map(lambda w: has(w, ("RA", "DZ")))
+    fogcode = wx.map(lambda w: has(w, ("FG",), exclude_prefix=("MI", "BC", "PR", "VC")))
+    mist = wx.map(lambda w: has(w, ("BR",)))
+    df["fog"] = fogcode | ((vs < 0.62) & mist)
+    dust = wx.map(lambda w: has(w, ("DU", "SA", "DS", "SS", "PO")))
+    haze = wx.map(lambda w: has(w, ("HZ",)))
+    df["dust"] = dust | (haze & (vs <= 3.1))
+    low = pd.Series(False, index=df.index)
+    for i in (1, 2, 3):
+        cov = df.get(f"skyc{i}", pd.Series("", index=df.index)).fillna("").astype(str)
+        base = pd.to_numeric(df.get(f"skyl{i}"), errors="coerce")
+        low |= cov.isin(["BKN", "OVC", "VV"]) & (base <= 2500)
+    df["kous"] = low & drct.between(60, 170)
+    out = df.groupby(["station", "hour"])[list(PHENOMENA)].max().astype(int).reset_index()
+    return out
+
+
+def fetch_observations(get: Callable, start: date, end: date) -> pd.DataFrame:
+    frames = []
+    for code in AIRPORTS:
+        y = start
+        while y <= end:
+            y2 = min(end, date(y.year, 12, 31))
+            r = get(IEM, params=metar_url_params(code, y, y2), timeout=120)
+            if getattr(r, "status_code", 0) == 200 and r.text.strip():
+                lines = [l for l in r.text.splitlines() if l and not l.startswith("#")]
+                if len(lines) > 1:
+                    frames.append(pd.read_csv(io.StringIO("\n".join(lines)), na_values=["M"], keep_default_na=False, dtype=str))
+            y = y2 + timedelta(days=1)
+    if not frames:
+        return pd.DataFrame()
+    return label_events(pd.concat(frames, ignore_index=True))
+
+
+# ---------------------------------------------------------------------------
+# Archived forecasts → physics indices
+# ---------------------------------------------------------------------------
+def hist_url() -> str:
+    key = os.getenv("OPEN_METEO_API_KEY", "").strip()
+    return ("https://customer-historical-forecast-api.open-meteo.com/v1/forecast" if key
+            else "https://historical-forecast-api.open-meteo.com/v1/forecast")
+
+
+def fetch_forecasts(get: Callable, start: date, end: date, model: str = "best_match") -> pd.DataFrame:
+    codes = list(AIRPORTS)
+    lats = ",".join(str(AIRPORTS[c][2]) for c in codes)
+    lons = ",".join(str(AIRPORTS[c][3]) for c in codes)
+    key = os.getenv("OPEN_METEO_API_KEY", "").strip()
+    frames = []
+    a = start
+    while a <= end:
+        b = min(end, a + timedelta(days=120))
+        params = {"latitude": lats, "longitude": lons, "hourly": CORE + "," + EXTRA, "models": model,
+                  "start_date": a.isoformat(), "end_date": b.isoformat(), "timezone": "Asia/Dubai"}
+        if key:
+            params["apikey"] = key
+        r = get(hist_url(), params=params, timeout=180)
+        if getattr(r, "status_code", 0) == 400:
+            params["hourly"] = CORE
+            r = get(hist_url(), params=params, timeout=180)
+        if getattr(r, "status_code", 0) == 200:
+            data = r.json()
+            data = data if isinstance(data, list) else [data]
+            for code, block in zip(codes, data):
+                h = block.get("hourly") or {}
+                if not h.get("time"):
+                    continue
+                f = pd.DataFrame(h)
+                f["station"] = code
+                frames.append(f)
+        a = b + timedelta(days=1)
+    if not frames:
+        return pd.DataFrame()
+    f = pd.concat(frames, ignore_index=True)
+    f["hour"] = pd.to_datetime(f["time"])
+    return f.drop(columns=["time"])
+
+
+def _num(x, d=None):
+    try:
+        x = float(x)
+        return d if math.isnan(x) else x
+    except (TypeError, ValueError):
+        return d
+
+
+def indices(fc: pd.DataFrame, profiles: Dict[str, Dict]) -> pd.DataFrame:
+    """Run terrain_ai on every archived forecast hour."""
+    rows = []
+    for rec in fc.to_dict("records"):
+        fp = profiles[rec["station"]]
+        g = lambda k, d=None: _num(rec.get(k), d)
+        t2, rh, ws, wd = g("temperature_2m", 30.0), g("relative_humidity_2m", 50.0), g("windspeed_10m", 0.0), g("winddirection_10m", 0.0)
+        v = {"t2": t2, "td2": g("dew_point_2m"), "rh2": rh, "ws10": ws, "wd10": wd, "gust": g("windgusts_10m", ws),
+             "cape": g("cape", 0.0), "cin": g("convective_inhibition", 0.0), "li": g("lifted_index"), "pbl": g("boundary_layer_height"),
+             "tcwv": g("total_column_integrated_water_vapour"), "rh925": g("relative_humidity_925hPa", rh),
+             "rh850": g("relative_humidity_850hPa", 50.0), "rh700": g("relative_humidity_700hPa", 50.0), "rh500": g("relative_humidity_500hPa", 50.0),
+             "ws925": g("windspeed_925hPa", ws * 1.5), "wd925": g("winddirection_925hPa", wd), "ws850": g("windspeed_850hPa", ws * 1.6),
+             "wd850": g("winddirection_850hPa", wd), "ws700": g("windspeed_700hPa", ws * 1.8), "wd700": g("winddirection_700hPa", wd),
+             "cloud_low": g("cloudcover_low", 0.0), "cloud_mid": g("cloudcover_mid", 0.0), "vis": g("visibility"),
+             "soil": g("soil_moisture_0_to_1cm"), "precip_prob": g("precipitation_probability", None)}
+        if v["precip_prob"] is None:   # archived runs rarely keep the probability: derive a proxy from the amount
+            pr = g("precipitation", 0.0)
+            v["precip_prob"] = 0.0 if pr <= 0 else min(80.0, 25 + 40 * pr)
+        hour = pd.Timestamp(rec["hour"])
+        res = terrain_ai.evaluate(fp, v, hour.hour, hour.month)
+        rows.append({"station": rec["station"], "hour": hour, "storm_i": res["storm"],
+                     "rain_i": terrain_ai.rain_prob(res["storm"], v["precip_prob"], res["kous_drizzle"], fp["lat"], fp["lon"]),
+                     "fog_i": res["fog"], "dust_i": res["shamal"], "kous_i": res["kous"], "cls": terrain_ai.station_class(fp)})
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Calibration and verification
+# ---------------------------------------------------------------------------
+def _logit(p: np.ndarray) -> np.ndarray:
+    p = np.clip(p, 0.005, 0.995)
+    return np.log(p / (1 - p))
+
+
+def design(index: np.ndarray, cls: np.ndarray) -> np.ndarray:
+    x = _logit(np.asarray(index, float) / 100.0)
+    return np.column_stack([np.ones_like(x), x, (cls == "inland").astype(float), (cls == "east").astype(float)])
+
+
+def fit_logistic(X: np.ndarray, y: np.ndarray, prior: np.ndarray, lam: float, iters: int = 50) -> np.ndarray:
+    """Penalised IRLS: maximise log-likelihood − lam/2 · ||w − prior||² (prior = identity mapping)."""
+    w = prior.astype(float).copy()
+    for _ in range(iters):
+        z = X @ w
+        p = 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+        g = X.T @ (y - p) - lam * (w - prior)
+        Hm = (X * (p * (1 - p))[:, None]).T @ X + lam * np.eye(len(w))
+        step = np.linalg.solve(Hm, g)
+        w += step
+        if np.max(np.abs(step)) < 1e-6:
+            break
+    return w
+
+
+def predict(w, index, cls) -> np.ndarray:
+    z = design(index, cls) @ np.asarray(w, float)
+    return 1 / (1 + np.exp(-np.clip(z, -30, 30)))
+
+
+def brier(p: np.ndarray, y: np.ndarray) -> float:
+    return float(np.mean((p - y) ** 2)) if len(y) else float("nan")
+
+
+def reliability(p: np.ndarray, y: np.ndarray, bins: int = 10) -> List[Dict]:
+    out = []
+    edges = np.linspace(0, 1, bins + 1)
+    for a, b in zip(edges[:-1], edges[1:]):
+        m = (p >= a) & (p < b if b < 1 else p <= b)
+        if m.sum() >= 5:
+            out.append({"p": round(float(p[m].mean()), 3), "obs": round(float(y[m].mean()), 3), "n": int(m.sum())})
+    return out
+
+
+def contingency(p: np.ndarray, y: np.ndarray, thr: float) -> Dict:
+    f = p >= thr
+    hits, miss, fa = int((f & (y == 1)).sum()), int((~f & (y == 1)).sum()), int((f & (y == 0)).sum())
+    pod = hits / (hits + miss) if hits + miss else float("nan")
+    far = fa / (hits + fa) if hits + fa else float("nan")
+    csi = hits / (hits + miss + fa) if hits + miss + fa else float("nan")
+    return {"pod": round(pod, 3), "far": round(far, 3), "csi": round(csi, 3)}
+
+
+def best_threshold(p: np.ndarray, y: np.ndarray) -> float:
+    cands = np.linspace(0.05, 0.8, 16)
+    scores = [contingency(p, y, t)["csi"] for t in cands]
+    scores = [-1 if s != s else s for s in scores]
+    return float(cands[int(np.argmax(scores))])
+
+
+def train(data: pd.DataFrame, split: float = 0.7) -> Dict:
+    """data: station, hour, cls, <ph>_i (index 0-100) and <ph> (0/1)."""
+    data = data.sort_values("hour").reset_index(drop=True)
+    cut = data["hour"].quantile(split)
+    tr, te = data[data["hour"] <= cut], data[data["hour"] > cut]
+    prior = np.array([0.0, 1.0, 0.0, 0.0])
+    res = {}
+    for ph in PHENOMENA:
+        col, idx = ph, f"{ph}_i"
+        d_tr, d_te = tr.dropna(subset=[col, idx]), te.dropna(subset=[col, idx])
+        y_tr, y_te = d_tr[col].to_numpy(float), d_te[col].to_numpy(float)
+        ev = int(y_tr.sum())
+        lam = 4.0 + 400.0 / max(ev, 1)                     # few events → stay close to the physics
+        w = fit_logistic(design(d_tr[idx], d_tr["cls"].to_numpy()), y_tr, prior, lam)
+        raw_te = np.clip(d_te[idx].to_numpy(float) / 100, 0, 1)
+        cal_te = predict(w, d_te[idx], d_te["cls"].to_numpy())
+        clim = float(y_tr.mean()) if len(y_tr) else 0.0
+        b_raw, b_cal, b_cli = brier(raw_te, y_te), brier(cal_te, y_te), brier(np.full(len(y_te), clim), y_te)
+        thr = best_threshold(predict(w, d_tr[idx], d_tr["cls"].to_numpy()), y_tr) if ev >= 5 else 0.4
+        all_d = data.dropna(subset=[col, idx])
+        ev_all = int(all_d[col].sum())
+        w_all = fit_logistic(design(all_d[idx], all_d["cls"].to_numpy()), all_d[col].to_numpy(float), prior, 4.0 + 400.0 / max(ev_all, 1))
+        res[ph] = {
+            "coef": [round(float(x), 4) for x in w_all], "threshold": round(thr, 3),
+            "n_train": int(len(y_tr)), "n_test": int(len(y_te)), "events_train": ev, "events_test": int(y_te.sum()),
+            "events_total": ev_all, "base_rate": round(clim, 5),
+            "test": {
+                "brier_raw": round(b_raw, 5), "brier_cal": round(b_cal, 5), "brier_clim": round(b_cli, 5),
+                "bss_raw": round(1 - b_raw / b_cli, 3) if b_cli > 0 else None,
+                "bss_cal": round(1 - b_cal / b_cli, 3) if b_cli > 0 else None,
+                "raw": contingency(raw_te, y_te, 0.5), "cal": contingency(cal_te, y_te, thr),
+                "reliability_raw": reliability(raw_te, y_te), "reliability_cal": reliability(cal_te, y_te),
+            },
+            "by_class": {c: {"events": int(all_d.loc[all_d["cls"] == c, col].sum()), "hours": int((all_d["cls"] == c).sum())} for c in CLASSES},
+        }
+    return {"split_at": str(cut), "results": res}
+
+
+def apply(cal: Optional[Dict], ph: str, index: float, cls: str) -> float:
+    """Calibrated probability (0-100) for one value; identity when no calibration is available."""
+    try:
+        w = cal["results"][ph]["coef"]
+    except (TypeError, KeyError):
+        return index
+    return float(predict(w, np.array([index]), np.array([cls]))[0] * 100)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def main(argv=None) -> int:
+    import requests
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--years", type=float, default=4.0)
+    ap.add_argument("--out", default="calibration.json")
+    ap.add_argument("--model", default="best_match")
+    a = ap.parse_args(argv)
+    end = (datetime.now(timezone.utc) - timedelta(days=2)).date()
+    start = max(date(2022, 1, 1), end - timedelta(days=int(365 * a.years)))
+    print(f"period {start} → {end}", flush=True)
+    obs = fetch_observations(requests.get, start, end)
+    print(f"observations: {len(obs)} airport-hours", flush=True)
+    fc = fetch_forecasts(requests.get, start, end, a.model)
+    print(f"forecasts: {len(fc)} airport-hours", flush=True)
+    if obs.empty or fc.empty:
+        print("no data, calibration not written")
+        return 1
+    try:
+        dem = terrain_ai.fetch_dem(lambda u, timeout=20: requests.get(u, timeout=timeout))
+    except Exception:
+        dem = None
+    profiles = {c: terrain_ai.fingerprint(c, AIRPORTS[c][2], AIRPORTS[c][3], KINDS[c], None, dem) for c in AIRPORTS}
+    idx = indices(fc, profiles)
+    data = idx.merge(obs, on=["station", "hour"], how="inner")
+    print(f"matched: {len(data)} airport-hours", flush=True)
+    out = train(data)
+    out.update({"trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "period": [str(start), str(end)],
+                "model": a.model, "airports": {c: AIRPORTS[c][:2] for c in AIRPORTS}, "dem": dem is not None,
+                "classes": {c: terrain_ai.station_class(profiles[c]) for c in AIRPORTS}})
+    with open(a.out, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, ensure_ascii=False, indent=1)
+    for ph, r in out["results"].items():
+        t = r["test"]
+        print(f"{ph:6s} events {r['events_total']:5d}  BSS raw {t['bss_raw']}  cal {t['bss_cal']}  CSI {t['cal']['csi']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -125,7 +125,7 @@ def fetch_observations(get: Callable, start: date, end: date) -> pd.DataFrame:
         y = start
         while y <= end:
             y2 = min(end, date(y.year, 12, 31))
-            r = get(IEM, params=metar_url_params(code, y, y2), timeout=120)
+            r = robust_get(get, IEM, metar_url_params(code, y, y2), timeout=150, label=f"METAR {code} {y.year}")
             if getattr(r, "status_code", 0) == 200 and r.text.strip():
                 lines = [l for l in r.text.splitlines() if l and not l.startswith("#")]
                 if len(lines) > 1:
@@ -139,6 +139,34 @@ def fetch_observations(get: Callable, start: date, end: date) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # Archived forecasts → physics indices
 # ---------------------------------------------------------------------------
+def robust_get(get: Callable, url: str, params, timeout: int = 120, tries: int = 6, label: str = ""):
+    """GET with retries: network timeouts, 429 (rate limit: wait a minute) and 5xx are retried with back-off.
+    Returns the last response, or None if every attempt failed at the network level."""
+    import time
+    last = None
+    for attempt in range(tries):
+        try:
+            r = get(url, params=params, timeout=timeout)
+            last = r
+            code = getattr(r, "status_code", 0)
+            if code == 429:
+                print(f"  {label}: rate limited, waiting 65 s", flush=True)
+                time.sleep(65)
+                continue
+            if code >= 500:
+                raise RuntimeError(f"HTTP {code}")
+            return r
+        except Exception as exc:
+            wait = min(120, 10 * 2 ** attempt)
+            print(f"  {label}: attempt {attempt + 1}/{tries} failed ({type(exc).__name__}); retry in {wait} s", flush=True)
+            time.sleep(wait)
+    return last
+
+
+CHUNK_DAYS = 31      # one month per request keeps each answer small and fast
+PAUSE_S = 2.0
+
+
 def hist_url() -> str:
     key = os.getenv("OPEN_METEO_API_KEY", "").strip()
     return ("https://customer-historical-forecast-api.open-meteo.com/v1/forecast" if key
@@ -150,19 +178,26 @@ def fetch_forecasts(get: Callable, start: date, end: date, model: str = "best_ma
     lats = ",".join(str(AIRPORTS[c][2]) for c in codes)
     lons = ",".join(str(AIRPORTS[c][3]) for c in codes)
     key = os.getenv("OPEN_METEO_API_KEY", "").strip()
+    import time
     frames = []
     a = start
+    chunks = ok = 0
     while a <= end:
-        b = min(end, a + timedelta(days=120))
+        b = min(end, a + timedelta(days=CHUNK_DAYS - 1))
+        chunks += 1
         params = {"latitude": lats, "longitude": lons, "hourly": CORE + "," + EXTRA, "models": model,
                   "start_date": a.isoformat(), "end_date": b.isoformat(), "timezone": "Asia/Dubai"}
         if key:
             params["apikey"] = key
-        r = get(hist_url(), params=params, timeout=180)
+        label = f"forecasts {a}→{b}"
+        r = robust_get(get, hist_url(), params, timeout=150, label=label)
         if getattr(r, "status_code", 0) == 400:
             params["hourly"] = CORE
-            r = get(hist_url(), params=params, timeout=180)
-        if getattr(r, "status_code", 0) == 200:
+            r = robust_get(get, hist_url(), params, timeout=150, label=label + " (core)")
+        if getattr(r, "status_code", 0) != 200:
+            print(f"  {label}: skipped (HTTP {getattr(r, 'status_code', 'none')})", flush=True)
+        else:
+            ok += 1
             data = r.json()
             data = data if isinstance(data, list) else [data]
             for code, block in zip(codes, data):
@@ -173,6 +208,10 @@ def fetch_forecasts(get: Callable, start: date, end: date, model: str = "best_ma
                 f["station"] = code
                 frames.append(f)
         a = b + timedelta(days=1)
+        time.sleep(PAUSE_S)        # stay well under the free API's per-minute limit
+    print(f"forecast chunks: {ok}/{chunks} received", flush=True)
+    if chunks and ok < chunks * 0.6:
+        raise SystemExit(f"Too few forecast chunks received ({ok}/{chunks}); try again later or with fewer --years.")
     if not frames:
         return pd.DataFrame()
     f = pd.concat(frames, ignore_index=True)

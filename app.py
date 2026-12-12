@@ -29,6 +29,7 @@ import assistant
 import learner
 import culture
 import dashboard_ai
+import terrain_ai
 import home_views
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
@@ -632,6 +633,9 @@ def utc_now() -> datetime:
 def fetch_live(stations: Dict[str, Dict], cycle: str) -> Tuple[bool, Any]:
     """Fetch ECMWF, GFS, ICON separately via commercial API and return per-station model data."""
     models = ("ecmwf_ifs", "gfs_seamless", "icon_seamless")
+    extra_vars = ("lifted_index,convective_inhibition,boundary_layer_height,total_column_integrated_water_vapour,"
+                  "windspeed_925hPa,winddirection_925hPa,windspeed_850hPa,winddirection_850hPa,windspeed_700hPa,"
+                  "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm")
     hourly_vars = "temperature_2m,apparent_temperature,relative_humidity_2m,cape,winddirection_10m,windspeed_10m,windgusts_10m,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_500hPa,temperature_850hPa,temperature_500hPa,cloudcover_low,precipitation_probability,visibility,dew_point_2m"
     try:
         lats = ",".join(str(s["lat"]) for s in stations.values())
@@ -642,12 +646,15 @@ def fetch_live(stations: Dict[str, Dict], cycle: str) -> Tuple[bool, Any]:
             params = {
                 "latitude": lats,
                 "longitude": lons,
-                "hourly": hourly_vars,
+                "hourly": hourly_vars + "," + extra_vars,
                 "models": model,
                 "forecast_days": 5,
                 "timezone": "Asia/Dubai",
             }
             r = om_get(om_url("forecast"), params, timeout=40)
+            if r.status_code == 400:   # a model/plan that rejects an extra variable: fall back to the core set
+                params["hourly"] = hourly_vars
+                r = om_get(om_url("forecast"), params, timeout=40)
             if r.status_code != 200:
                 continue
             data = r.json()
@@ -746,146 +753,77 @@ for dt in timeline:
         dates.append(label)
 
 
+@st.cache_resource(ttl=7 * 86400, show_spinner=False)
+def terrain_profiles() -> Tuple[Dict[str, Dict], bool]:
+    """Terrain fingerprint for every forecast point, from real elevation (AWS Terrain Tiles) when reachable."""
+    dem = terrain_ai.fetch_dem(lambda url, timeout=20: requests.get(url, timeout=timeout))
+    return terrain_ai.build_profiles(STATIONS, ELEVATION, dem), dem is not None
+
+
+_TERRAIN_RUN = None
+
+
 def compute_probs(hourly, api_times, name, coords, dt):
+    """Terrain-aware probabilities of thunderstorms, rain, fog, Al-Kous and wind-raised dust for one model/hour."""
     temp = app = 35.0
     rh = 50.0
-    cloud = wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = 0.0
+    wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = 0.0
     cape = moisture = lapse = 0.0
+    why = {}
     try:
         i = int(np.argmin([abs((t - dt).total_seconds()) for t in api_times]))
-        temp = safe_num((hourly.get("temperature_2m") or [None])[i], 35)
-        app = safe_num((hourly.get("apparent_temperature") or [temp])[i], temp)
-        rh = safe_num((hourly.get("relative_humidity_2m") or [50])[i], 50)
-        cloud = safe_num((hourly.get("cloudcover_low") or [0])[i], 0)
-        wind_dir = safe_num((hourly.get("winddirection_10m") or [0])[i], 0)
-        wind = safe_num((hourly.get("windspeed_10m") or [0])[i], 0)
-        gust = safe_num((hourly.get("windgusts_10m") or [wind])[i], wind)
-        cape = safe_num((hourly.get("cape") or [0])[i], 0)
-        rh850 = safe_num((hourly.get("relative_humidity_850hPa") or [50])[i], 50)
-        rh700 = safe_num((hourly.get("relative_humidity_700hPa") or [50])[i], 50)
-        rh500 = safe_num((hourly.get("relative_humidity_500hPa") or [50])[i], 50)
-        t850 = safe_num((hourly.get("temperature_850hPa") or [20])[i], 20)
-        t500 = safe_num((hourly.get("temperature_500hPa") or [-10])[i], -10)
-        precip_prob = safe_num((hourly.get("precipitation_probability") or [0])[i], 0)
-        elev = ELEVATION.get(name, 0)
-        # Strict geographic zones
-        east_hajar = coords["lon"] >= 55.9 and (coords["type"] == "Mountains" or elev >= 400)
-        central_inland = 24.3 <= coords["lat"] <= 25.1 and 55.4 <= coords["lon"] <= 56.0 and coords["type"] in ("Inland", "Mountains")
-        dubai_abudhabi = coords["lon"] < 55.5 and coords["lat"] >= 24.0
-        dhafra = coords["type"] == "Desert" or coords["lon"] < 54.2
+
+        def g(key, default=None):
+            arr = hourly.get(key)
+            if not arr or i >= len(arr):
+                return default
+            return safe_num(arr[i], default) if default is not None else (None if arr[i] is None else float(arr[i]))
+
+        temp = g("temperature_2m", 35.0)
+        app = g("apparent_temperature", temp)
+        rh = g("relative_humidity_2m", 50.0)
+        wind_dir = g("winddirection_10m", 0.0)
+        wind = g("windspeed_10m", 0.0)
+        gust = g("windgusts_10m", wind)
+        cape = g("cape", 0.0)
+        rh850, rh700, rh500 = g("relative_humidity_850hPa", 50.0), g("relative_humidity_700hPa", 50.0), g("relative_humidity_500hPa", 50.0)
+        t850, t500 = g("temperature_850hPa", 20.0), g("temperature_500hPa", -10.0)
+        precip_prob = g("precipitation_probability", 0.0)
         moisture = rh850 * 0.45 + rh700 * 0.35 + rh500 * 0.20
         lapse = t850 - t500
-        storm = 0.0
-        se_wind = 90 <= wind_dir <= 170  # SE to S
-        nw_wind = wind_dir >= 300 or wind_dir <= 40  # NW
-        if east_hajar:
-            cape_score = max(0, (cape - 200) / 11.0)
-            orographic = 18 if cape >= 280 else 8
-            storm = cape_score + max(0, (moisture - 46) * 0.65) + precip_prob * 0.55 + orographic
-            if cape >= 320 and moisture >= 50:
-                storm = max(storm, 42 + cape / 18 + precip_prob * 0.45)
-            # Stronger SE boost for eastern orographic storms
-            if se_wind:
-                storm *= 1.4
-            elif nw_wind:
-                storm *= 0.22
-        elif central_inland:
-            cape_score = max(0, (cape - 340) / 18.0)
-            storm = cape_score + max(0, (moisture - 54) * 0.35) + precip_prob * 0.3
-            if cape >= 480 and moisture >= 58:
-                storm = max(storm, 22 + cape / 30)
-            if se_wind:
-                storm *= 1.15
-            elif nw_wind:
-                storm *= 0.45
-        else:
-            # Moderate suppression for Dubai, Abu Dhabi, Dhafra — allow rain when models show it
-            storm = max(0, (cape - 380) / 22.0) * 0.55 + precip_prob * 0.35
-            if dhafra:
-                storm *= 0.65
-            elif dubai_abudhabi:
-                storm *= 0.75
-        if moisture < 42:
-            storm *= 0.4
-        # Light Windy influence from key points (cached)
-        w_data = windy_key_points()
-        w_cape = {k: v.get("cape", 0) for k, v in w_data.items()}
-        if w_cape:
-            if east_hajar and w_cape.get("east", 0) > 380:
-                storm = min(storm * 1.18, 88)
-            elif central_inland and w_cape.get("central", 0) > 330:
-                storm = min(storm * 1.12, 88)
-        storm = float(np.clip(storm, 0, 88))
-        # Ensure rain probability accompanies thunderstorm probability
-        # More sensitive to model precipitation, especially for approaching systems
-        # Broader rain detection for scattered activity across UAE
-        # Broad rain response including southern UAE
-        southern = coords["lat"] <= 24.2
-        if southern or coords["lon"] >= 54.5:
-            rain_factor = 0.82
-        else:
-            rain_factor = 0.5
-        if precip_prob >= 2:
-            drizzle = max(drizzle, precip_prob * rain_factor)
-        elif precip_prob >= 1:
-            drizzle = max(drizzle, precip_prob * 0.4)
-        else:
-            drizzle = min(drizzle, 2)
-        if storm >= 50 and precip_prob >= 10:
-            drizzle = max(drizzle, storm * 0.4)
+        v = {
+            "t2": temp, "td2": g("dew_point_2m"), "rh2": rh, "ws10": wind, "wd10": wind_dir, "gust": gust,
+            "cape": cape, "cin": g("convective_inhibition"), "li": g("lifted_index"), "pbl": g("boundary_layer_height"),
+            "tcwv": g("total_column_integrated_water_vapour"),
+            "rh925": g("relative_humidity_925hPa", rh), "rh850": rh850, "rh700": rh700, "rh500": rh500,
+            "ws925": g("windspeed_925hPa", wind * 1.5), "wd925": g("winddirection_925hPa", wind_dir),
+            "ws850": g("windspeed_850hPa", wind * 1.6), "wd850": g("winddirection_850hPa", wind_dir),
+            "ws700": g("windspeed_700hPa", wind * 1.8), "wd700": g("winddirection_700hPa", wind_dir),
+            "cloud_low": g("cloudcover_low", 0.0), "cloud_mid": g("cloudcover_mid", 0.0),
+            "vis": g("visibility"), "soil": g("soil_moisture_0_to_1cm"), "precip_prob": precip_prob,
+        }
+        if v["cin"] is None:
+            v["cin"] = 0.0
+        global _TERRAIN_RUN
+        if _TERRAIN_RUN is None:
+            _TERRAIN_RUN = terrain_profiles()[0]
+        fp = _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
+        res = terrain_ai.evaluate(fp, v, dt.hour, dt.month)
+        storm, fog, alkous, shamal = res["storm"], res["fog"], res["kous"], res["shamal"]
+        why = res["why"]
+        # rain: the models' own precipitation signal, raised where convection or Al-Kous drizzle is expected
+        rain_factor = 0.82 if (coords["lat"] <= 24.2 or coords["lon"] >= 54.5) else 0.6
+        drizzle = precip_prob * rain_factor
+        if storm >= 35:
+            drizzle = max(drizzle, storm * (0.6 if precip_prob >= 10 else 0.38))
+        drizzle = max(drizzle, res["kous_drizzle"])
         drizzle = float(np.clip(drizzle, 0, 90))
-        # Strong diurnal control: thunderstorms in UAE are rare before midday unless a strong synoptic low is present
-        morning = dt.hour < 12
-        evening = dt.hour > 19
-        if morning or evening:
-            # Suppress outside afternoon peak, but allow nocturnal activity
-            storm *= 0.45
-            # Allow recovery with moderate CAPE + moisture
-            if cape >= 350 and moisture >= 55:
-                storm *= 1.6
-        if not (east_hajar or central_inland) and (morning or evening):
-            storm *= 0.5
-        gulf_coast = coords["type"] == "Coast" and coords["lon"] < 55.6
-        oman_coast = coords["lon"] >= 56.15
-        if gulf_coast and not east_hajar:
-            storm *= 0.4
-        if oman_coast and 40 <= wind_dir <= 170 and rh >= 72:
-            alkous = max(alkous, float(np.clip((rh - 72) * 2.8, 0, 75)))
-            storm *= 0.65
-            storm *= 0.3
-            if wind >= 28 and (wind_dir >= 300 or wind_dir <= 40):
-                shamal = max(shamal, float(np.clip((wind - 26) * 3.5, 0, 90)))
-        night = dt.hour >= 18 or dt.hour <= 9
-        western = coords["type"] == "Desert" or (coords["type"] == "Coast" and coords["lon"] < 54.6)
-        if night and wind < 14 and not east_hajar:
-            if western and rh >= 88:
-                fog = float(np.clip((rh - 88) * 7 + (14 - wind) * 1.8, 0, 90))
-            elif rh >= 93 and wind < 8:
-                fog = float(np.clip((rh - 93) * 5.5, 0, 78))
-            # Al Ain / central inland
-            if central_inland and rh >= 86 and wind < 10:
-                fog = max(fog, float(np.clip((rh - 86) * 6.5 + (10 - wind) * 1.4, 0, 85)))
-        if coords["lon"] >= 55.8 and 45 <= wind_dir <= 160 and rh >= 75 and cloud >= 40:
-            base_k = (rh - 75) * 2 + cloud * 0.4
-            alkous = float(np.clip(base_k * (1.15 if temp >= 35 else 1), 0, 85))
-        if elev >= 800 and 45 <= wind_dir <= 160 and rh >= 70 and cloud >= 50:
-            alkous = max(alkous, 35)
-            drizzle = max(drizzle, 10)
-        if coords["lon"] >= 55.8 and 3 <= dt.hour <= 9 and 45 <= wind_dir <= 160 and rh >= 88 and cloud >= 80:
-            drizzle = float(np.clip((rh - 92) * 2.0 + (cloud - 85) * 0.8, 0, 40))
-        nw = wind_dir >= 300 or wind_dir <= 30
-        southern = 140 <= wind_dir <= 200
-        central_inland = 24.0 <= coords["lat"] <= 25.0 and 54.5 <= coords["lon"] <= 55.6 and coords["type"] != "Coast"
-        if shamal == 0 and wind >= 28 and nw and coords["type"] in ("Desert", "Coast"):
-            shamal = float(np.clip((wind - 26) * 3.5 + 8, 0, 90))
-        if wind >= 25 and southern and (central_inland or coords["type"] == "Desert"):
-            shamal = max(shamal, float(np.clip((wind - 23) * 3.2 + (10 if central_inland else 4), 0, 90)))
     except Exception:
         pass
     return {
         "storm": storm, "fog": fog, "alkous": alkous, "drizzle": drizzle, "shamal": shamal,
         "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir,
-        "cape": cape, "moisture": moisture, "lapse": lapse,
+        "cape": cape, "moisture": moisture, "lapse": lapse, "why": why,
     }
 
 # ---------------------------------------------------------------------------
@@ -1117,16 +1055,10 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                 # ECMWF primary for storms, ICON primary for rain
                 storm_val = (sum(ecmwf_storms) / len(ecmwf_storms)) if ecmwf_storms else (sum(all_storms) / max(1, len(all_storms)))
                 drizzle_val = (sum(icon_rains) / len(icon_rains)) if icon_rains else (sum(all_drizzles) / max(1, len(all_drizzles)))
-                # Topographic boost
-                elev = ELEVATION.get(name, 0)
-                if coords["lon"] >= 55.9 and elev >= 400:
-                    storm_val = min(90, storm_val * 1.25 + 6)
-                    drizzle_val = min(85, drizzle_val * 1.15 + 4)
-                elif 55.4 <= coords["lon"] <= 56.0 and 24.3 <= coords["lat"] <= 25.1:
-                    storm_val = min(75, storm_val * 1.1 + 3)
-                else:
-                    storm_val *= 0.55
-                    drizzle_val *= 0.6
+                # physical reasons from the model that drives each value
+                def _why(key, col):
+                    best_p = max(probs, key=lambda p: p[col])
+                    return ",".join((best_p.get("why") or {}).get(key, []))
                 avg = lambda k: sum(p[k] for p in probs) / len(probs)
                 t_mean, w_mean = avg("temp"), avg("wind")
                 temp_out, app_out, rh_out, wind_out, gust_out = t_mean, avg("app"), avg("rh"), w_mean, avg("gust")
@@ -1184,6 +1116,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "Dust Spread": round(max(p["shamal"] for p in probs) - min(p["shamal"] for p in probs)),
                     "Temp Spread": round(max(p["temp"] for p in probs) - min(p["temp"] for p in probs), 1),
                     "CAPE": round(avg("cape")), "Moisture": round(avg("moisture")), "Lapse": round(avg("lapse"), 1),
+                    "Why Storm": _why("storm", "storm"), "Why Fog": _why("fog", "fog"),
+                    "Why Kous": _why("kous", "alkous"), "Why Dust": _why("shamal", "shamal"),
                 })
 
     return ok, live, pd.DataFrame(rows)
@@ -1333,12 +1267,6 @@ def detect_western_system(df: pd.DataFrame) -> pd.DataFrame:
 
 df = detect_western_system(df)
 
-# Suppress western dust warnings when strong eastern convective activity is present
-if not df.empty and "Storm Probability" in df.columns and "Shamal Index" in df.columns:
-    east_storm = df[df["Sector"].isin(["الجبال الشرقية", "الساحل الشرقي"])]["Storm Probability"].max()
-    if east_storm >= 55:
-        west_mask = df["Sector"].isin(["الظفرة", "أبوظبي"])
-        df.loc[west_mask, "Shamal Index"] = (df.loc[west_mask, "Shamal Index"] * 0.45).clip(0, 100).round()
 
 # More accurate rain layer
 def accurate_rain_layer(df: pd.DataFrame) -> pd.DataFrame:
@@ -4021,10 +3949,64 @@ with tab7:
         f"<div class='sec-sub'>{tr('نقيس كل يوم دقة نماذج الذكاء الاصطناعي والنماذج الفيزيائية على مطارات الدولة، ونبني منها توقعاً يتعلم ذاتياً، ونجيب عن أسئلتك من بيانات الموقع.', 'Every day we score AI and physics models against UAE airports, build a self-learning forecast from them, and answer your questions from the site data.')}</div>",
         unsafe_allow_html=True,
     )
-    ask_tab, race_tab, learn_tab, engine_tab = st.tabs([
+    ask_tab, race_tab, learn_tab, engine_tab, terrain_tab = st.tabs([
         tr("💬 اسأل 71wm", "💬 Ask 71wm"), tr("🏆 سباق النماذج", "🏆 Model race"), tr("🧠 التوقع ذاتي التعلم", "🧠 Self-learning forecast"),
-        tr("⚙️ محرك التعلم", "⚙️ Learning engine"),
+        tr("⚙️ محرك التعلم", "⚙️ Learning engine"), tr("⛰️ محرك التضاريس", "⛰️ Terrain engine"),
     ])
+
+    with terrain_tab:
+        _prof, _real = terrain_profiles()
+        st.markdown(
+            f"<div class='sec-title'><span>⛰️</span>{tr('محرك التضاريس المحلية', 'Local terrain engine')}</div>"
+            f"<div class='sec-sub'>{tr('لا ترى النماذج العالمية جبال الحجر وجبهة نسيم البحر والأحواض الضبابية بدقة كافية، لذا يحسب 71wm بصمة تضاريسية لكل نقطة ويدمجها مع حالة الغلاف الجوي.', 'Global models do not resolve the Hajar, the sea-breeze front or fog basins well, so 71wm builds a terrain fingerprint for every point and combines it with the atmosphere.')}</div>",
+            unsafe_allow_html=True)
+        st.markdown(
+            f"<div class='ai-card'>{'✅ ' + tr('الارتفاعات من بيانات حقيقية (Terrain Tiles on AWS / SRTM بإذن هيئة المسح الجيولوجي الأمريكية).', 'Elevations from real data (Terrain Tiles on AWS / SRTM courtesy of USGS).') if _real else '⚠️ ' + tr('تعذر تحميل بيانات الارتفاع الآن، فالبصمة محسوبة من الجغرافيا التقريبية وارتفاعات المحطات المعروفة.', 'Elevation data could not load now; fingerprints use approximate geography and known station heights.')}</div>",
+            unsafe_allow_html=True)
+        mech = [
+            ("⛈️", tr("السحب الركامية والعواصف", "Cumulonimbus and storms"),
+             tr("طاقة عدم الاستقرار ومؤشر الرفع والطبقة المثبّطة، مع ثلاثة محفّزات محلية: الرفع على سفوح الحجر وجبل حفيت وتسخينها، وتقارب جبهة نسيم البحر في الداخل بعد الظهر، وانجراف الخلايا من الجبال مع رياح 700 هيكتوباسكال نحو العين وحتا ومصفوت والذيد.",
+                "Instability, lifted index and inhibition, with three local triggers: lift and heating on the Hajar and Jebel Hafeet slopes, afternoon sea-breeze convergence inland, and cells drifting off the mountains with the 700 hPa wind toward Al Ain, Hatta, Masfout and Al Dhaid.")),
+            ("☁️", tr("سحب الكوس", "Al-Kous cloud"),
+             tr("رياح جنوبية شرقية رطبة من بحر عُمان تُدفع على السفوح الشرقية، ويزيدها انخفاض الطبقة الحدية، فتنتج سحباً منخفضة ورذاذاً على الساحل الشرقي والجبال فجراً.",
+                "Moist southeasterlies from the Gulf of Oman forced up the eastern slopes, enhanced by a shallow boundary layer, giving low cloud and dawn drizzle on the east coast and mountains.")),
+            ("🌫️", tr("الضباب", "Fog"),
+             tr("تقارب الحرارة ونقطة الندى، وهدوء الرياح عند السطح وعند 925 هيكتوباسكال، وصفاء السماء، مع أفضلية للأحواض المنخفضة والسبخات والمناطق التي أدخل إليها نسيم البحر رطوبة عصراً، واستبعاد القمم.",
+                "Dew-point spread, calm winds at the surface and at 925 hPa, and clear skies, favouring low basins, sabkhas and areas moistened by the afternoon sea breeze, excluding peaks.")),
+            ("🌪️", tr("الشمال والغبار", "Shamal and dust"),
+             tr("رياح شمالية غربية يزيدها نزول تيار 925 هيكتوباسكال إلى السطح نهاراً، مع عتبة إثارة مختلفة لكل سطح (كثبان، حصى، سبخات، مدن)، وحماية المناطق الواقعة خلف الحجر، وتقليل الغبار عند رطوبة التربة.",
+                "Northwesterlies strengthened by the 925 hPa jet mixing down by day, with a different lifting threshold per surface (dunes, gravel, sabkha, urban), shelter behind the Hajar, and less dust on moist soil.")),
+        ]
+        st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px'>" + "".join(
+            f"<div class='ai-card'><b>{ic} {t}</b><div style='margin-top:6px;line-height:1.8'>{b}</div></div>" for ic, t, b in mech) + "</div>",
+            unsafe_allow_html=True)
+        if not df.empty and "Why Storm" in df:
+            now_rows = df[df["TS"] == df["TS"].min()] if "TS" in df else df
+            lines = []
+            for col, why_col, label in (("Storm Probability", "Why Storm", tr("العواصف", "Storms")), ("Fog Probability", "Why Fog", tr("الضباب", "Fog")),
+                                        ("AlKous Prob", "Why Kous", tr("الكوس", "Al-Kous")), ("Shamal Index", "Why Dust", tr("الغبار", "Dust"))):
+                window = df[df["TS"] <= df["TS"].min() + pd.Timedelta(hours=24)] if "TS" in df else df
+                top = window.loc[window[col].idxmax()]
+                if top[col] >= 20:
+                    lines.append(f"<li><b>{label}</b>: {station_label(top['Station'])} <bdi>{top[col]:.0f}%</bdi> — "
+                                 f"{terrain_ai.explain(str(top[why_col]).split(','), lang) or tr('إشارة النماذج', 'model signal')}</li>")
+            if lines:
+                st.markdown(f"<div class='sec-mini'>{tr('أبرز ما يقرؤه المحرك خلال 24 ساعة', 'What the engine sees in the next 24 hours')}</div>"
+                            f"<div class='ai-card'><ul style='margin:0;padding-inline-start:1.2rem;line-height:2'>{''.join(lines)}</ul></div>",
+                            unsafe_allow_html=True)
+        side_lbl = {"east": tr("شرق الحجر", "East of Hajar"), "west": tr("غرب الحجر", "West of Hajar")}
+        surf_lbl = {"mountain": tr("جبلي", "Mountain"), "urban": tr("حضري", "Urban"), "sabkha": tr("سبخة", "Sabkha"),
+                    "dunes": tr("كثبان", "Dunes"), "gravel": tr("سهل حصوي", "Gravel plain")}
+        tbl = pd.DataFrame([{
+            tr("المحطة", "Station"): station_label(n), tr("الارتفاع م", "Elev m"): p_["elev"], tr("الانحدار°", "Slope°"): p_["slope"],
+            tr("الموقع النسبي م", "Relative height m"): p_["tpi"], tr("عن الخليج كم", "To Gulf km"): p_["d_gulf"],
+            tr("عن بحر عُمان كم", "To Gulf of Oman km"): p_["d_oman"], tr("عن قمة الحجر كم", "To Hajar crest km"): p_["d_hajar"],
+            tr("الجهة", "Side"): side_lbl[p_["side"]], tr("السطح", "Surface"): surf_lbl.get(p_["surface"], p_["surface"]),
+        } for n, p_ in _prof.items()])
+        st.markdown(f"<div class='sec-mini'>{tr('البصمة التضاريسية لكل نقطة', 'Terrain fingerprint of every point')}</div>", unsafe_allow_html=True)
+        st.dataframe(tbl, use_container_width=True, hide_index=True)
+        st.caption(tr("الموقع النسبي: ارتفاع النقطة عن متوسط محيطها ضمن 8 كم؛ القيم السالبة أحواض يتجمع فيها الهواء البارد والضباب.",
+                      "Relative height: elevation above the 8 km surroundings; negative values are basins where cold air and fog collect."))
 
     # ===================== lab data (shared by race and learning) =====================
     with st.spinner(tr("يحسب 71wm دقة النماذج...", "71wm is scoring the models...")):

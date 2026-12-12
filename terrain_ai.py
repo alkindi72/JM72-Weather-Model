@@ -1,0 +1,449 @@
+"""Terrain-aware physics for the phenomena global models resolve poorly over the UAE:
+afternoon cumulonimbus over/near the Hajar, Al-Kous low cloud on the east coast, radiation fog
+inland, and the northwesterly shamal with the dust it raises.
+
+Two parts:
+1. A terrain fingerprint for every forecast point (elevation, slope, aspect, relative position
+   in its surroundings, distance to each coast, which side of the Hajar it lies on, surface type),
+   built from real elevation (AWS Terrain Tiles / SRTM) when reachable, otherwise from geometry.
+2. Physical indices that combine the model's atmosphere (CAPE, CIN, lifted index, boundary-layer
+   height, winds at 925/850/700 hPa, moisture profile, visibility, soil moisture) with that
+   fingerprint. Each index also returns the main reasons, so the site can explain itself.
+
+Pure Python + numpy; no Streamlit. Network use is limited to `fetch_dem()`.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+import zlib
+from typing import Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+
+# ---------------------------------------------------------------------------
+# Geography (approximate, for distances and sides; not legal boundaries)
+# ---------------------------------------------------------------------------
+GULF_COAST = [(51.58, 24.26), (51.80, 24.05), (52.10, 23.98), (52.60, 24.20), (53.10, 24.12), (53.60, 24.05),
+              (54.05, 24.22), (54.30, 24.48), (54.50, 24.55), (54.68, 24.72), (54.90, 24.92), (55.12, 25.06),
+              (55.30, 25.27), (55.52, 25.47), (55.75, 25.63), (55.96, 25.83), (56.08, 26.06)]
+OMAN_COAST = [(56.27, 25.66), (56.36, 25.36), (56.37, 25.12), (56.37, 24.97), (56.40, 24.80)]
+# crest line of the northern Hajar inside / along the UAE, north to south
+HAJAR_CREST = [(56.10, 26.05), (56.13, 25.85), (56.17, 25.60), (56.20, 25.40), (56.20, 25.20),
+               (56.15, 25.00), (56.12, 24.80), (56.05, 24.62), (55.98, 24.40), (56.00, 24.15), (56.10, 23.90),
+               (56.30, 23.60)]   # continues into Oman just east of Al Ain / Al Buraimi
+HAFEET = [(55.78, 24.16), (55.78, 23.98)]
+CITIES_URBAN = [(54.37, 24.45, 18), (55.27, 25.20, 22), (55.42, 25.34, 12), (55.45, 25.40, 6), (55.74, 24.21, 10)]
+
+
+def _km(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    return math.hypot((lon2 - lon1) * 111.32 * math.cos(math.radians((lat1 + lat2) / 2)), (lat2 - lat1) * 110.57)
+
+
+def _dist_polyline(lon: float, lat: float, line: List[Tuple[float, float]]) -> Tuple[float, Tuple[float, float]]:
+    """Shortest distance (km) from a point to a polyline, and the nearest point on it."""
+    best, near = 1e9, line[0]
+    kx = 111.32 * math.cos(math.radians(lat))
+    for (x1, y1), (x2, y2) in zip(line[:-1], line[1:]):
+        ax, ay = (x1 - lon) * kx, (y1 - lat) * 110.57
+        bx, by = (x2 - lon) * kx, (y2 - lat) * 110.57
+        dx, dy = bx - ax, by - ay
+        t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)))
+        px, py = ax + t * dx, ay + t * dy
+        d = math.hypot(px, py)
+        if d < best:
+            best, near = d, (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
+    return best, near
+
+
+def _bearing(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    """Compass bearing (deg) from point 1 to point 2."""
+    dx = (lon2 - lon1) * math.cos(math.radians((lat1 + lat2) / 2))
+    dy = lat2 - lat1
+    return (math.degrees(math.atan2(dx, dy)) + 360) % 360
+
+
+def _angdiff(a: float, b: float) -> float:
+    return abs((a - b + 180) % 360 - 180)
+
+
+# ---------------------------------------------------------------------------
+# Elevation: AWS Terrain Tiles (terrarium PNG) with a tiny dependency-free PNG decoder
+# ---------------------------------------------------------------------------
+TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+DEM_Z = 8
+
+
+def decode_png_rgb(data: bytes) -> np.ndarray:
+    """Decode an 8-bit RGB/RGBA non-interlaced PNG into an (h, w, 3) uint8 array."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, idat, w = 8, b"", 0
+    while pos < len(data):
+        n = struct.unpack(">I", data[pos:pos + 4])[0]
+        typ = data[pos + 4:pos + 8]
+        chunk = data[pos + 8:pos + 8 + n]
+        if typ == b"IHDR":
+            w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
+            if depth != 8 or ctype not in (2, 6) or interlace:
+                raise ValueError("unsupported PNG")
+            bpp = 3 if ctype == 2 else 4
+        elif typ == b"IDAT":
+            idat += chunk
+        elif typ == b"IEND":
+            break
+        pos += 12 + n
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    out = np.zeros((h, stride), dtype=np.uint8)
+    prev = np.zeros(stride, dtype=np.int32)
+    i = 0
+    for y in range(h):
+        f = raw[i]
+        line = np.frombuffer(raw, dtype=np.uint8, count=stride, offset=i + 1).astype(np.int32)
+        i += stride + 1
+        if f == 0:
+            cur = line
+        elif f == 2:
+            cur = (line + prev) & 255
+        elif f == 1:                                    # Sub: running sum per channel
+            px = line.reshape(-1, bpp)
+            cur = (np.cumsum(px, axis=0) & 255).reshape(-1)
+        else:                                           # Average / Paeth: sequential over pixels, vectorised over channels
+            px = line.reshape(-1, bpp)
+            up = prev.reshape(-1, bpp)
+            res = np.zeros_like(px)
+            a = np.zeros(bpp, dtype=np.int32)
+            c = np.zeros(bpp, dtype=np.int32)
+            for x in range(px.shape[0]):
+                b = up[x]
+                if f == 3:
+                    val = px[x] + ((a + b) >> 1)
+                else:
+                    p = a + b - c
+                    pa, pb, pc = np.abs(p - a), np.abs(p - b), np.abs(p - c)
+                    pred = np.where((pa <= pb) & (pa <= pc), a, np.where(pb <= pc, b, c))
+                    val = px[x] + pred
+                val &= 255
+                res[x] = val
+                a, c = val, b
+            cur = res.reshape(-1)
+        out[y] = cur
+        prev = cur
+    return out.reshape(h, w, bpp)[:, :, :3]
+
+
+def _tile_xy(lon: float, lat: float, z: int) -> Tuple[float, float]:
+    n = 2 ** z
+    r = math.radians(lat)
+    return (lon + 180) / 360 * n, (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * n
+
+
+class DEM:
+    """Elevation sampler over a lon/lat box assembled from terrarium tiles."""
+
+    def __init__(self, grid: np.ndarray, x0: int, y0: int, z: int):
+        self.g, self.x0, self.y0, self.z = grid, x0, y0, z
+
+    def __call__(self, lon: float, lat: float) -> float:
+        tx, ty = _tile_xy(lon, lat, self.z)
+        px, py = (tx - self.x0) * 256, (ty - self.y0) * 256
+        h, w = self.g.shape
+        xi, yi = int(max(0, min(w - 2, px))), int(max(0, min(h - 2, py)))
+        fx, fy = px - xi, py - yi
+        g = self.g
+        return float(g[yi, xi] * (1 - fx) * (1 - fy) + g[yi, xi + 1] * fx * (1 - fy)
+                     + g[yi + 1, xi] * (1 - fx) * fy + g[yi + 1, xi + 1] * fx * fy)
+
+
+def fetch_dem(get: Callable, box=(51.3, 22.4, 56.7, 26.4), z: int = DEM_Z, timeout: int = 20) -> Optional[DEM]:
+    """Download and decode the tiles covering `box` (lon0, lat0, lon1, lat1). Returns None on failure."""
+    try:
+        x0, y1 = (int(v) for v in _tile_xy(box[0], box[1], z))
+        x1, y0 = (int(v) for v in _tile_xy(box[2], box[3], z))
+        grid = np.zeros(((y1 - y0 + 1) * 256, (x1 - x0 + 1) * 256), dtype=np.float32)
+        for x in range(x0, x1 + 1):
+            for y in range(y0, y1 + 1):
+                r = get(TILE_URL.format(z=z, x=x, y=y), timeout=timeout)
+                if getattr(r, "status_code", 200) != 200:
+                    return None
+                rgb = decode_png_rgb(r.content).astype(np.float32)
+                grid[(y - y0) * 256:(y - y0 + 1) * 256, (x - x0) * 256:(x - x0 + 1) * 256] = \
+                    rgb[:, :, 0] * 256 + rgb[:, :, 1] + rgb[:, :, 2] / 256 - 32768
+        return DEM(grid, x0, y0, z)
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Terrain fingerprint
+# ---------------------------------------------------------------------------
+def fingerprint(name: str, lat: float, lon: float, kind: str, elev_hint: Optional[float] = None,
+                dem: Optional[DEM] = None) -> Dict:
+    d_gulf, _ = _dist_polyline(lon, lat, GULF_COAST)
+    d_oman, _ = _dist_polyline(lon, lat, OMAN_COAST)
+    d_hajar, crest = _dist_polyline(lon, lat, HAJAR_CREST)
+    d_hafeet, _ = _dist_polyline(lon, lat, HAFEET)
+    side = "east" if lon > crest[0] + 0.01 else "west"
+    if dem is not None:
+        e = max(0.0, dem(lon, lat))
+        k = 1.5 / 111.0
+        ex, ey = dem(lon + k / math.cos(math.radians(lat)), lat) - dem(lon - k / math.cos(math.radians(lat)), lat), \
+            dem(lon, lat + k) - dem(lon, lat - k)
+        slope = math.degrees(math.atan(math.hypot(ex, ey) / 3000))
+        aspect = (math.degrees(math.atan2(-ex, -ey)) + 360) % 360   # direction the slope faces
+        ring = [dem(lon + 8 / 111 * math.cos(a) / math.cos(math.radians(lat)), lat + 8 / 111 * math.sin(a))
+                for a in np.linspace(0, 2 * math.pi, 12, endpoint=False)]
+        tpi = e - float(np.mean([max(0.0, v) for v in ring]))
+        source = "dem"
+    else:
+        base = {"Mountains": 520, "Inland": 180, "Desert": 110, "Coast": 6}.get(kind, 60)
+        e = float(elev_hint if elev_hint is not None else base)
+        if elev_hint is None and kind == "Inland" and d_hafeet < 30:
+            e = 290.0
+        slope = 14.0 if kind == "Mountains" or e > 400 else 1.5
+        aspect = 90.0 if side == "east" else 270.0
+        tpi = 120.0 if e > 1200 else (-25.0 if (kind == "Inland" and d_hajar < 60) else 0.0)
+        source = "geometry"
+    island = kind == "Coast" and d_gulf > 8 and lon < 54.8 and e < 30
+    urban = any(_km(lon, lat, cx, cy) <= r for cx, cy, r in CITIES_URBAN)
+    if e > 300:
+        surface = "mountain"
+    elif urban:
+        surface = "urban"
+    elif e < 18 and d_gulf < 35 and lon < 54.4:
+        surface = "sabkha"
+    elif lat < 23.9 or kind == "Desert":
+        surface = "dunes"
+    else:
+        surface = "gravel"
+    return {"name": name, "lat": lat, "lon": lon, "kind": kind, "elev": round(e), "slope": round(slope, 1),
+            "aspect": round(aspect), "tpi": round(tpi), "d_gulf": round(d_gulf, 1), "d_oman": round(d_oman, 1),
+            "d_hajar": round(d_hajar, 1), "d_hafeet": round(d_hafeet, 1), "side": side, "crest": crest,
+            "island": island, "surface": surface, "source": source}
+
+
+def build_profiles(stations: Dict[str, Dict], elev_hints: Dict[str, float], dem: Optional[DEM] = None) -> Dict[str, Dict]:
+    return {n: fingerprint(n, s["lat"], s["lon"], s.get("type", ""), elev_hints.get(n), dem) for n, s in stations.items()}
+
+
+# ---------------------------------------------------------------------------
+# Physics
+# ---------------------------------------------------------------------------
+def _c(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    return lo if x != x else max(lo, min(hi, x))   # NaN-safe clamp
+
+
+def _onshore(fp: Dict) -> float:
+    """Bearing the Gulf sea breeze blows toward at this point (from the nearest coast inland)."""
+    _, near = _dist_polyline(fp["lon"], fp["lat"], GULF_COAST)
+    return _bearing(near[0], near[1], fp["lon"], fp["lat"])
+
+
+def convection(fp: Dict, v: Dict, hour: int) -> Tuple[float, List[str]]:
+    """Thunderstorm (cumulonimbus) probability 0-95 with reasons."""
+    why: List[str] = []
+    cape, cin, li = v["cape"], abs(v.get("cin", 0.0) or 0.0), v.get("li")
+    moist = 0.45 * v["rh850"] + 0.35 * v["rh700"] + 0.20 * v["rh500"]
+    tcwv = v.get("tcwv")
+    inst = _c((cape - 120) / 900)
+    if li is not None and li == li:
+        inst = max(inst, _c((-li - 0.5) / 5))
+    if inst > .25:
+        why.append("instability")
+    inhibit = 1 - _c((cin - 60) / 220) * 0.75
+    if cin > 120:
+        why.append("cin")
+    wet = _c((moist - 38) / 32) * (1.15 if tcwv and tcwv > 32 else 1.0)
+    if moist < 40:
+        why.append("dry_mid")
+    heat = math.exp(-((hour - 15) / 3.2) ** 2)          # afternoon heating peak
+    # triggers -------------------------------------------------------------
+    trig = 0.15
+    # 1) orographic: wind at 850 hPa blowing toward the crest on this side, plus anabatic heating on slopes
+    if fp["d_hajar"] < 40 or fp["d_hafeet"] < 15:
+        to_crest = 270 if fp["side"] == "east" else 90
+        wind_to = (v["wd850"] + 180) % 360
+        up = max(0.0, math.cos(math.radians(_angdiff(wind_to, to_crest)))) * _c(v["ws850"] / 30)
+        near = _c(1 - min(fp["d_hajar"], fp["d_hafeet"] * 2.5) / 40)
+        oro = _c(0.35 + 0.5 * up + 0.35 * _c(fp["elev"] / 900)) * near
+        oro = max(oro, near * 0.55 * heat * 1.6)           # thermal (anabatic) trigger on sunny slopes
+        if oro > trig:
+            trig = oro
+            why.append("orographic")
+    # 2) sea-breeze convergence inland (Al Ain, Sweihan, Al Dhaid belt), weak-moderate easterly synoptic flow
+    if 15 <= fp["d_gulf"] <= 145 and not fp["island"]:       # the sea breeze reaches ~130 km inland by late afternoon
+        easterly = 50 <= v["wd850"] <= 200 and v["ws850"] < 28
+        conv = _c(1 - abs(fp["d_gulf"] - 80) / 65) * heat * (1.0 if easterly else 0.45)
+        if conv > trig:
+            trig = conv
+            why.append("seabreeze")
+    # 3) storms drifting off the mountains with the 700 hPa steering wind
+    steer_to = (v["wd700"] + 180) % 360
+    if fp["d_hajar"] <= 80 and fp["d_hajar"] > 5:
+        from_crest = _bearing(fp["crest"][0], fp["crest"][1], fp["lon"], fp["lat"])
+        align = math.cos(math.radians(_angdiff(steer_to, from_crest)))
+        late = math.exp(-((hour - 16.5) / 3.5) ** 2)
+        drift = _c(align) * _c(0.3 + v["ws700"] / 25) * (1 - fp["d_hajar"] / 80) * late
+        if drift > .15:
+            trig = max(trig, drift)
+            why.append("drift")
+    # 4) synoptic forcing (winter troughs) works at any hour
+    synoptic = _c(v["precip_prob"] / 70) * _c((moist - 45) / 25)
+    if synoptic > trig:
+        trig = synoptic
+        why.append("synoptic")
+    diurnal = max(heat, 0.25 + 0.75 * synoptic)
+    p = 100 * inst * wet * inhibit * trig * diurnal * 1.9
+    p = max(p, 0.35 * v["precip_prob"] * _c((cape - 80) / 300))   # never ignore the models' own signal
+    if fp["island"] or (fp["surface"] in ("sabkha", "urban") and fp["d_gulf"] < 15 and synoptic < .3):
+        p *= 0.55                                                  # cool sea air stabilises the coast
+    return round(_c(p, 0, 95), 1), why
+
+
+def kous(fp: Dict, v: Dict, hour: int) -> Tuple[float, float, List[str]]:
+    """Al-Kous low cloud (0-95) and the drizzle it brings (0-60) on the east coast / east slopes."""
+    why: List[str] = []
+    wd = v.get("wd925", v["wd10"])
+    se = 55 <= wd <= 175
+    if not se or (fp["side"] == "west" and fp["d_hajar"] > 25) or fp["d_oman"] > 70:
+        return 0.0, 0.0, why
+    rh_low = max(v.get("rh925", v["rh2"]), v["rh2"])
+    moist = _c((rh_low - 62) / 30)
+    upslope = math.cos(math.radians(_angdiff((wd + 180) % 360, 270))) if fp["side"] == "east" else 0.4
+    lift = _c(0.35 + 0.65 * max(0.0, upslope)) * _c(0.5 + max(v.get("ws925", v["ws10"]), v["ws10"]) / 30)
+    pbl = v.get("pbl")
+    cap = 1.0 if pbl is None or pbl != pbl else _c(1.25 - pbl / 1600, .35, 1.0)   # shallow layer traps moisture
+    near = _c(1 - fp["d_oman"] / 70) if fp["side"] == "east" else _c(1 - fp["d_hajar"] / 25) * .6
+    k = 100 * moist * lift * cap * near
+    k = max(k, k * 0.6 + 0.5 * v["cloud_low"] * moist)
+    if fp["elev"] > 500:
+        k *= 1.15
+    if k > 20:
+        why += ["se_flow", "moist_low"] + (["upslope"] if upslope > .5 else []) + (["shallow_pbl"] if cap > .8 else [])
+    dz = 0.0
+    if k > 45 and rh_low > 86 and (hour <= 10 or hour >= 22):
+        dz = _c((k - 45) / 50) * 60 * (1.2 if fp["elev"] > 300 else 1)
+        why.append("drizzle")
+    return round(_c(k, 0, 95), 1), round(_c(dz, 0, 60), 1), why
+
+
+def fog(fp: Dict, v: Dict, hour: int, month: int) -> Tuple[float, List[str]]:
+    """Radiation / advection fog probability 0-95 with reasons."""
+    why: List[str] = []
+    if fp["elev"] > 450:                               # mountain tops get cloud, not radiation fog
+        return 0.0, why
+    night = hour >= 20 or hour <= 9
+    if not night:
+        return 0.0, why
+    t2, td2 = v["t2"], v.get("td2")
+    dd = (t2 - td2) if td2 is not None and td2 == td2 else (100 - v["rh2"]) / 5
+    sat = _c((3.2 - dd) / 3.0)
+    calm = _c((14 - v["ws10"]) / 12)
+    jet = _c((24 - v.get("ws925", v["ws10"] * 1.6)) / 16)      # low-level jet keeps the layer mixed
+    clear = _c(1 - v.get("cloud_mid", 0) / 80)                  # mid/high cloud stops radiative cooling
+    hd = min(abs(hour - 5), 24 - abs(hour - 5))          # fog peaks around dawn (~05:00)
+    peak = math.exp(-(hd / 3.0) ** 2)
+    season = 1.15 if month in (11, 12, 1, 2, 3) else (0.9 if month in (9, 10, 4) else 0.55)
+    terrain = 1.0
+    if fp["tpi"] < -10:
+        terrain *= 1.2
+        why.append("basin")
+    if fp["surface"] == "sabkha":
+        terrain *= 1.2
+        why.append("sabkha")
+    if 5 <= fp["d_gulf"] <= 90 and not fp["island"]:
+        terrain *= 1.1                                   # sea-breeze moisture left inland after sunset
+        why.append("advected_moisture")
+    if fp["surface"] == "urban":
+        terrain *= 0.85
+    f = 100 * sat * calm * jet * clear * season * terrain * (0.55 + 0.45 * peak)
+    vis = v.get("vis")
+    if vis is not None and vis == vis and vis < 2000:
+        f = max(f, 100 * _c((2000 - vis) / 1800) * 0.9)
+        why.append("model_visibility")
+    if sat > .6:
+        why.append("saturated")
+    if jet < .4:
+        why.append("jet_mixing")
+    return round(_c(f, 0, 95), 1), why
+
+
+def shamal(fp: Dict, v: Dict, hour: int) -> Tuple[float, List[str]]:
+    """Wind-raised dust index 0-95 (northwesterly shamal and strong southerlies inland) with reasons."""
+    why: List[str] = []
+    wd = v["wd10"]
+    nw = wd >= 280 or wd <= 35
+    south = 140 <= wd <= 220
+    day = 9 <= hour <= 17
+    mixed = max(v["ws10"], (0.72 * v.get("ws925", 0)) if day else 0.0, v["gust"] * 0.62)
+    if day and v.get("ws925", 0) * 0.72 > v["ws10"] + 4:
+        why.append("jet_mixdown")
+    thr = {"dunes": 20, "gravel": 22, "sabkha": 30, "urban": 28, "mountain": 34}.get(fp["surface"], 24)
+    excess = _c((mixed - thr) / 30)
+    if not (nw or south) or excess <= 0:
+        return 0.0, why
+    exp = 1.0
+    if nw:
+        why.append("nw_flow")
+        if fp["side"] == "east" and fp["d_hajar"] < 30:
+            exp *= 0.3
+            why.append("sheltered")
+        elif fp["d_gulf"] < 160:
+            exp *= 1.1
+    else:
+        why.append("southerly")
+        exp *= 1.0 if fp["d_gulf"] > 40 else 0.5
+    soil = v.get("soil")
+    if soil is not None and soil == soil and soil > 0.12:
+        exp *= 0.45
+        why.append("wet_soil")
+    d = 100 * excess * exp * (1.0 if day else 0.75) + 8 * (1 if v["gust"] > 45 else 0)
+    return round(_c(d, 0, 95), 1), why
+
+
+def evaluate(fp: Dict, v: Dict, hour: int, month: int) -> Dict:
+    s, ws = convection(fp, v, hour)
+    k, dz, wk = kous(fp, v, hour)
+    f, wf = fog(fp, v, hour, month)
+    d, wd = shamal(fp, v, hour)
+    return {"storm": s, "kous": k, "kous_drizzle": dz, "fog": f, "shamal": d,
+            "why": {"storm": ws, "kous": wk, "fog": wf, "shamal": wd}}
+
+
+REASONS = {
+    "instability": ("طاقة عدم استقرار كافية", "enough instability"),
+    "cin": ("طبقة مثبّطة تكبح الحمل", "a capping layer holds convection back"),
+    "dry_mid": ("جفاف الطبقات الوسطى", "dry mid-levels"),
+    "orographic": ("رفع تضاريسي فوق الحجر وتسخين السفوح", "orographic lift and heated slopes"),
+    "seabreeze": ("تقارب جبهة نسيم البحر في الداخل", "sea-breeze convergence inland"),
+    "drift": ("خلايا تنجرف من الجبال مع رياح 700 هيكتوباسكال", "cells drifting off the mountains with the 700 hPa wind"),
+    "synoptic": ("منخفض أو أخدود جوي يدعم الهطول", "a trough supporting rain"),
+    "se_flow": ("رياح جنوبية شرقية من بحر عُمان", "southeasterly flow off the Gulf of Oman"),
+    "moist_low": ("رطوبة عالية قرب السطح", "moist lower layers"),
+    "upslope": ("صعود الهواء على السفوح الشرقية", "air forced up the eastern slopes"),
+    "shallow_pbl": ("طبقة حدية ضحلة تحبس الرطوبة", "a shallow layer trapping moisture"),
+    "drizzle": ("رذاذ من سحب الكوس", "drizzle from Al-Kous cloud"),
+    "basin": ("حوض منخفض يتجمع فيه الهواء البارد", "a low basin where cold air pools"),
+    "sabkha": ("سطح سبخي رطب", "a moist sabkha surface"),
+    "advected_moisture": ("رطوبة أدخلها نسيم البحر عصراً", "moisture carried inland by the afternoon sea breeze"),
+    "model_visibility": ("النماذج تتوقع تدنياً في الرؤية", "models expect low visibility"),
+    "saturated": ("الحرارة تقترب من نقطة الندى", "temperature close to the dew point"),
+    "jet_mixing": ("رياح علوية تمنع تكوّن الضباب", "low-level jet mixing the air"),
+    "jet_mixdown": ("نزول رياح 925 هيكتوباسكال إلى السطح نهاراً", "the 925 hPa jet mixing down by day"),
+    "nw_flow": ("رياح شمالية غربية (شمال)", "northwesterly shamal"),
+    "southerly": ("رياح جنوبية نشطة في الداخل", "fresh southerlies inland"),
+    "sheltered": ("محمي بجبال الحجر", "sheltered by the Hajar"),
+    "wet_soil": ("تربة رطبة تقلل إثارة الغبار", "moist soil limits dust"),
+}
+
+
+def explain(keys: List[str], lang: str) -> str:
+    idx = 0 if lang == "ar" else 1
+    seen, out = set(), []
+    for k in keys:
+        if k in REASONS and k not in seen:
+            seen.add(k)
+            out.append(REASONS[k][idx])
+    return ("، " if lang == "ar" else ", ").join(out)

@@ -155,6 +155,10 @@ def find_events(df: pd.DataFrame) -> List[Event]:
                 "wind": float(rows["Wind"].mean()),
                 "gust": float(rows["Gust"].max()),
             }
+            why_col = {"storm": "Why Storm", "rain": "Why Storm", "fog": "Why Fog", "dust": "Why Dust", "kous": "Why Kous"}.get(h.key)
+            if why_col and why_col in rows:
+                keys = [k for w in rows.loc[rows[h.col] >= h.threshold, why_col].dropna() for k in str(w).split(",") if k]
+                drivers["why"] = [k for k, _ in __import__("collections").Counter(keys).most_common(3)]
             idx, steady = wind_direction(rows["Wind Dir"].tolist(), rows["Wind"].tolist())
             drivers["dir"] = float(idx) if idx is not None and steady > 0.3 else -1.0
             events.append(Event(h, pd.Timestamp(start), pd.Timestamp(end), peak, pd.Timestamp(peak_row["TS"]),
@@ -192,6 +196,18 @@ def reason(e: Event, lang: str) -> str:
     if d.get("dir", -1) >= 0:
         dir_txt = (DIR_AR if ar else DIR_EN)[int(d["dir"])]
     k = e.hazard.key
+    phys = ""
+    if d.get("why"):
+        try:
+            import terrain_ai
+            phys = terrain_ai.explain([w for w in d["why"] if not (k in ("storm", "rain") and w == "instability")], lang)
+        except Exception:
+            phys = ""
+    if phys:
+        lead = "العوامل: " if ar else "Drivers: "
+        if k in ("storm", "rain"):
+            return lead + phys + (f"؛ طاقة عدم الاستقرار حتى {d['cape']:.0f} جول/كغ." if ar else f"; instability up to {d['cape']:.0f} J/kg.")
+        return lead + phys + ("." if ar else ".")
     if k == "storm":
         return (f"طاقة عدم استقرار (CAPE) تصل إلى {d['cape']:.0f} جول/كغ مع رطوبة في طبقات الجو المتوسطة نحو {d['moisture']:.0f}٪."
                 if ar else f"Instability (CAPE) up to {d['cape']:.0f} J/kg with mid-level humidity near {d['moisture']:.0f}%.")

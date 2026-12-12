@@ -1938,14 +1938,14 @@ with tab1:
     # ---------------- 3D data city ----------------
     twin = dashboard_ai.twin_payload(df, _now1, station_label) if not df.empty else {"times": [], "stations": []}
     if twin["stations"]:
-        st.markdown(f"<div class='sec-title'>🏙️ {tr('التوأم الرقمي ثلاثي الأبعاد', '3D digital twin')}</div>"
-                    f"<div class='sec-sub'>{tr('سطح متصل يُستنتج من كل نقاط التنبؤ: ارتفاعه ولونه بقيمة الطبقة، مع خطوط تساوي القيم وجسيمات رياح متحركة. لكل طبقة بطاقة تفاصيل خاصة بها.', 'A continuous surface interpolated from every forecast point, with isolines and moving wind particles; each layer has its own detail card.')}</div>",
+        st.markdown(f"<div class='sec-title'>🏙️ {tr('خريطة الإمارات التضاريسية ثلاثية الأبعاد', 'UAE 3D relief map')}</div>"
+                    f"<div class='sec-sub'>{tr('تضاريس الدولة الحقيقية من بيانات الارتفاع: جبال الحجر وجبل حفيت والكثبان والسهول والسواحل، وفوقها طبقات الطقس مع خطوط تساوي القيم. مرّر المؤشر على أي محطة، وانقر لتثبيتها.', 'The real terrain from elevation data, the Hajar, Jebel Hafeet, dunes, plains and coasts, with the weather layers draped on top. Hover any station; click to pin it.')}</div>",
                     unsafe_allow_html=True)
         places = [("أبوظبي" if _ar1 else "Abu Dhabi", 24.45, 54.38), ("دبي" if _ar1 else "Dubai", 25.20, 55.27),
                   ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94), ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33),
                   ("العين" if _ar1 else "Al Ain", 24.21, 55.74), ("ليوا" if _ar1 else "Liwa", 23.13, 53.77),
                   ("الرويس" if _ar1 else "Ruwais", 24.11, 52.73)]
-        components.html(home_views.terrain3d(twin, dashboard_ai.UAE_OUTLINE, places, lang), height=740)
+        components.html(home_views.topo3d(twin, dashboard_ai.UAE_OUTLINE, lang), height=780)
         st.caption(tr("حدود الدولة في المجسّم تقريبية لأغراض العرض فقط.", "The outline is approximate, for display only."))
 
     # ---------------- 48-hour hazard ribbon ----------------

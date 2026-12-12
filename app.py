@@ -1938,14 +1938,14 @@ with tab1:
     # ---------------- 3D data city ----------------
     twin = dashboard_ai.twin_payload(df, _now1, station_label) if not df.empty else {"times": [], "stations": []}
     if twin["stations"]:
-        st.markdown(f"<div class='sec-title'>🏙️ {tr('مدينة البيانات ثلاثية الأبعاد', '3D data city')}</div>"
-                    f"<div class='sec-sub'>{tr('كل عمود نقطة تنبؤ: ارتفاعه ولونه بقيمة الطبقة المختارة. اسحب لتدوير المجسّم، وشغّل الساعات الأربع والعشرين القادمة.', 'Every column is a forecast point; height and colour show the chosen layer. Drag to rotate and play the next 24 hours.')}</div>",
+        st.markdown(f"<div class='sec-title'>🏙️ {tr('التوأم الرقمي ثلاثي الأبعاد', '3D digital twin')}</div>"
+                    f"<div class='sec-sub'>{tr('سطح متصل يُستنتج من كل نقاط التنبؤ: ارتفاعه ولونه بقيمة الطبقة، مع خطوط تساوي القيم وجسيمات رياح متحركة. لكل طبقة بطاقة تفاصيل خاصة بها.', 'A continuous surface interpolated from every forecast point, with isolines and moving wind particles; each layer has its own detail card.')}</div>",
                     unsafe_allow_html=True)
         places = [("أبوظبي" if _ar1 else "Abu Dhabi", 24.45, 54.38), ("دبي" if _ar1 else "Dubai", 25.20, 55.27),
                   ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94), ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33),
                   ("العين" if _ar1 else "Al Ain", 24.21, 55.74), ("ليوا" if _ar1 else "Liwa", 23.13, 53.77),
                   ("الرويس" if _ar1 else "Ruwais", 24.11, 52.73)]
-        components.html(home_views.skyline3d(twin, dashboard_ai.UAE_OUTLINE, places, lang), height=700)
+        components.html(home_views.terrain3d(twin, dashboard_ai.UAE_OUTLINE, places, lang), height=740)
         st.caption(tr("حدود الدولة في المجسّم تقريبية لأغراض العرض فقط.", "The outline is approximate, for display only."))
 
     # ---------------- 48-hour hazard ribbon ----------------

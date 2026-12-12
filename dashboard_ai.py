@@ -185,8 +185,10 @@ def twin_payload(df: pd.DataFrame, now: pd.Timestamp, label=None, hours: int = 2
 
         stations.append({"n": label(name), "lat": float(part["Latitude"].dropna().iloc[0]),
                          "lon": float(part["Longitude"].dropna().iloc[0]),
-                         "t": arr("Temperature", 1), "w": arr("Wind"), "d": arr("Wind Dir"), "h": arr("Humidity"),
-                         "z": arr("Hazard")})
+                         "t": arr("Temperature", 1), "f": arr("Apparent Temp"), "w": arr("Wind"), "g": arr("Gust"),
+                         "d": arr("Wind Dir"), "h": arr("Humidity"), "z": arr("Hazard"),
+                         "s": arr("Storm Probability"), "r": arr("Drizzle Prob"), "fo": arr("Fog Probability"),
+                         "du": arr("Shamal Index")})
     return {"times": [pd.Timestamp(t).strftime("%H:00") for t in times],
             "days": [int((pd.Timestamp(t).normalize() - now.normalize()).days) for t in times],
             "stations": stations}

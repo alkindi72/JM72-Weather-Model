@@ -4028,7 +4028,7 @@ if _PAGE == "lab" and lab_gate():
         f"<div class='sec-sub'>{tr('نقيس كل يوم دقة نماذج الذكاء الاصطناعي والنماذج الفيزيائية على مطارات الدولة، ونبني منها توقعاً يتعلم ذاتياً، ونجيب عن أسئلتك من بيانات الموقع.', 'Every day we score AI and physics models against UAE airports, build a self-learning forecast from them, and answer your questions from the site data.')}</div>",
         unsafe_allow_html=True,
     )
-    _LAB = nav_bar("nav_lab", [("ask", tr("💬 اسأل 71wm", "💬 Ask 71wm")), ("race", tr("🏆 سباق النماذج", "🏆 Model race")),
+    _LAB = nav_bar("nav_lab", [("race", tr("🏆 سباق النماذج", "🏆 Model race")),
                                ("learn", tr("🧠 التوقع ذاتي التعلم", "🧠 Self-learning forecast")),
                                ("engine", tr("⚙️ محرك التعلم", "⚙️ Learning engine")), ("terrain", tr("⛰️ محرك التضاريس", "⛰️ Terrain engine"))], "race")
 
@@ -4176,77 +4176,6 @@ if _PAGE == "lab" and lab_gate():
         AI_CTX["models"] = lab_sum["headline"] + "\n" + "\n".join(lab_sum["bullets"])
 
     # ===================== Ask 71wm =====================
-    if _LAB == "ask":
-        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
-        llm_model = os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
-        st.markdown(
-            f"<div class='ask-hero' dir='{side}'><div class='ask-badge'>{'✨ Claude' if api_key else tr('⚙️ محرك القواعد', '⚙️ Rules engine')}</div>"
-            f"<b>{tr('اسأل عن أي مكان وأي وقت وأي نشاط في الأيام الخمسة القادمة', 'Ask about any place, time and activity in the next five days')}</b>"
-            f"<span>{tr('مثل: هل البحر مناسب في دبا صباح السبت؟ · هل فيه ضباب على طريق العين بكرة الفجر؟', 'e.g. Can I take the boat out in Dibba on Saturday morning? · Any fog on the Al Ain road tomorrow at dawn?')}</span></div>",
-            unsafe_allow_html=True,
-        )
-        examples = [
-            tr("هل البحر مناسب في دبا صباح السبت؟", "Is the sea OK in Dibba on Saturday morning?"),
-            tr("ابي اطلع بر في ليوا بكره", "Desert camping in Liwa tomorrow?"),
-            tr("هل فيه ضباب على طريق العين بكرة الفجر؟", "Fog on the Al Ain road tomorrow at dawn?"),
-            tr("كيف الجو في جبل جيس يوم الجمعة؟", "Weather on Jebel Jais on Friday?"),
-            tr("ودي امشي في دبي باجر", "A walk in Dubai tomorrow?"),
-            tr("هل الجو مناسب لحفل في الفجيرة مساء؟", "An outdoor event in Fujairah this evening?"),
-        ]
-        ex_cols = st.columns(3)
-        for i, ex in enumerate(examples):
-            if ex_cols[i % 3].button(ex, key=f"ask_ex_{i}", use_container_width=True):
-                st.session_state["ask_pending"] = ex
-        with st.form("ask_form", clear_on_submit=True):
-            q_in = st.text_input(tr("سؤالك", "Your question"), placeholder=tr("اكتب سؤالك هنا...", "Type your question..."),
-                                 label_visibility="collapsed")
-            use_llm = st.toggle(tr("إجابة محادثة بالذكاء الاصطناعي (Claude)", "Conversational answer (Claude)"),
-                                value=bool(api_key), disabled=not api_key)
-            sent = st.form_submit_button(tr("اسأل 71wm", "Ask 71wm"), use_container_width=True)
-        question = (q_in.strip() if sent and q_in else "") or st.session_state.pop("ask_pending", "")
-        history = st.session_state.setdefault("ask_history", [])
-        if question:
-            if df.empty:
-                history.append((question, tr("لا تتوفر بيانات التنبؤ الآن.", "Forecast data is unavailable right now."), "—"))
-            else:
-                ts_map = dict(zip(timeline_str, timeline))
-                adf = df.assign(TS=pd.to_datetime(df["Time"].map(ts_map))).dropna(subset=["TS"])
-                m_ok, m_data = fetch_marine()
-                q_lang = "en" if re.fullmatch(r"[\x00-\x7F]+", question) else "ar"
-                rule = assistant.answer_rules(question, adf, STATION_AR, m_data if m_ok else None,
-                                              pd.Timestamp(uae_now).floor("h"), q_lang)
-                mode = tr("محرك القواعد", "Rules engine")
-                answer = rule["text"]
-                count = st.session_state.get("ask_llm_count", 0)
-                if use_llm and api_key and count < 15:
-                    labels = {"bulletin": "النشرة الجوية", "forecast": "مركز التنبؤ الذكي", "observations": "الرصد الحالي",
-                              "dust": "الغبار", "ocean": "المحيطات والمناخ", "models": "مختبر النماذج"}
-                    ctx = assistant.build_context(rule, {labels[k]: v for k, v in AI_CTX.items() if k in labels})
-                    ctx = f"وقت الإصدار: {uae_now:%Y-%m-%d %H:%M} بتوقيت الإمارات\n\n" + ctx
-                    ok_l, txt = ask_llm_cached(question, ctx, llm_model)
-                    if ok_l:
-                        answer, mode = txt, "Claude"
-                        st.session_state["ask_llm_count"] = count + 1
-                    else:
-                        ask_llm_cached.clear()  # do not cache failures
-                        mode = tr(f"محرك القواعد — تعذر الاتصال بـ Claude: {txt}", f"Rules engine — Claude failed: {txt}")
-                history.append((question, answer, mode))
-        for q_, a_, m_ in reversed(history[-8:]):
-            with st.chat_message("user"):
-                st.markdown(q_)
-            with st.chat_message("assistant", avatar="🌤️"):
-                st.markdown(a_)
-                st.caption(m_)
-        if history and st.button(tr("مسح المحادثة", "Clear conversation"), key="ask_clear"):
-            st.session_state["ask_history"] = []
-            st.rerun()
-        st.caption(tr(
-            "الإجابات مبنية على توقعات الموقع للأيام الخمسة القادمة وليست تحذيرات رسمية. "
-            + ("" if api_key else "لتفعيل الإجابات الحوارية أضف المتغير ANTHROPIC_API_KEY في إعدادات الخادم."),
-            "Answers come from the site's five-day forecast and are not official warnings. "
-            + ("" if api_key else "To enable conversational answers, set ANTHROPIC_API_KEY on the server."),
-        ))
-
     # ===================== Model race =====================
     if _LAB == "race":
         if sc_t.empty:
@@ -4917,7 +4846,8 @@ show(0);
     _CPAGE = nav_bar("nav_culture", [("day", tr("🔭 ظاهرة اليوم", "🔭 Today's phenomenon")), ("story", tr("🎞️ العرض القصصي", "🎞️ Story mode")),
                                      ("enc", tr("📖 الموسوعة", "📖 Encyclopedia")), ("lab", tr("🧪 مختبر الطقس الذكي", "🧪 Smart weather lab")),
                                      ("dur", tr("🌟 تقويم الدرور", "🌟 Durur calendar")), ("rec", tr("📅 في مثل هذا اليوم", "📅 On this day")),
-                                     ("quiz", tr("🧠 اختبر معلوماتك", "🧠 Daily quiz")), ("ask", tr("🎓 اسأل المعلّم", "🎓 Ask the tutor"))], "day")
+                                     ("quiz", tr("🧠 اختبر معلوماتك", "🧠 Daily quiz")), ("ask", tr("🎓 اسأل المعلّم", "🎓 Ask the tutor")),
+                                     ("ask71", tr("💬 اسأل 71wm", "💬 Ask 71wm"))], "day")
 
     # ---------------- story mode: full-screen auto-playing slides ----------------
     if _CPAGE == "story":
@@ -5455,6 +5385,77 @@ h3{{margin:0 0 10px;color:#0f172a;font-size:20px}}
                             unsafe_allow_html=True)
 
     # ---------------- ask the tutor ----------------
+    if _CPAGE == "ask71":
+        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        llm_model = os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+        st.markdown(
+            f"<div class='ask-hero' dir='{side}'><div class='ask-badge'>{'✨ Claude' if api_key else tr('⚙️ محرك القواعد', '⚙️ Rules engine')}</div>"
+            f"<b>{tr('اسأل عن أي مكان وأي وقت وأي نشاط في الأيام الخمسة القادمة', 'Ask about any place, time and activity in the next five days')}</b>"
+            f"<span>{tr('مثل: هل البحر مناسب في دبا صباح السبت؟ · هل فيه ضباب على طريق العين بكرة الفجر؟', 'e.g. Can I take the boat out in Dibba on Saturday morning? · Any fog on the Al Ain road tomorrow at dawn?')}</span></div>",
+            unsafe_allow_html=True,
+        )
+        examples = [
+            tr("هل البحر مناسب في دبا صباح السبت؟", "Is the sea OK in Dibba on Saturday morning?"),
+            tr("ابي اطلع بر في ليوا بكره", "Desert camping in Liwa tomorrow?"),
+            tr("هل فيه ضباب على طريق العين بكرة الفجر؟", "Fog on the Al Ain road tomorrow at dawn?"),
+            tr("كيف الجو في جبل جيس يوم الجمعة؟", "Weather on Jebel Jais on Friday?"),
+            tr("ودي امشي في دبي باجر", "A walk in Dubai tomorrow?"),
+            tr("هل الجو مناسب لحفل في الفجيرة مساء؟", "An outdoor event in Fujairah this evening?"),
+        ]
+        ex_cols = st.columns(3)
+        for i, ex in enumerate(examples):
+            if ex_cols[i % 3].button(ex, key=f"ask_ex_{i}", use_container_width=True):
+                st.session_state["ask_pending"] = ex
+        with st.form("ask_form", clear_on_submit=True):
+            q_in = st.text_input(tr("سؤالك", "Your question"), placeholder=tr("اكتب سؤالك هنا...", "Type your question..."),
+                                 label_visibility="collapsed")
+            use_llm = st.toggle(tr("إجابة محادثة بالذكاء الاصطناعي (Claude)", "Conversational answer (Claude)"),
+                                value=bool(api_key), disabled=not api_key)
+            sent = st.form_submit_button(tr("اسأل 71wm", "Ask 71wm"), use_container_width=True)
+        question = (q_in.strip() if sent and q_in else "") or st.session_state.pop("ask_pending", "")
+        history = st.session_state.setdefault("ask_history", [])
+        if question:
+            if df.empty:
+                history.append((question, tr("لا تتوفر بيانات التنبؤ الآن.", "Forecast data is unavailable right now."), "—"))
+            else:
+                ts_map = dict(zip(timeline_str, timeline))
+                adf = df.assign(TS=pd.to_datetime(df["Time"].map(ts_map))).dropna(subset=["TS"])
+                m_ok, m_data = fetch_marine()
+                q_lang = "en" if re.fullmatch(r"[\x00-\x7F]+", question) else "ar"
+                rule = assistant.answer_rules(question, adf, STATION_AR, m_data if m_ok else None,
+                                              pd.Timestamp(uae_now).floor("h"), q_lang)
+                mode = tr("محرك القواعد", "Rules engine")
+                answer = rule["text"]
+                count = st.session_state.get("ask_llm_count", 0)
+                if use_llm and api_key and count < 15:
+                    labels = {"bulletin": "النشرة الجوية", "forecast": "مركز التنبؤ الذكي", "observations": "الرصد الحالي",
+                              "dust": "الغبار", "ocean": "المحيطات والمناخ", "models": "مختبر النماذج"}
+                    ctx = assistant.build_context(rule, {labels[k]: v for k, v in AI_CTX.items() if k in labels})
+                    ctx = f"وقت الإصدار: {uae_now:%Y-%m-%d %H:%M} بتوقيت الإمارات\n\n" + ctx
+                    ok_l, txt = ask_llm_cached(question, ctx, llm_model)
+                    if ok_l:
+                        answer, mode = txt, "Claude"
+                        st.session_state["ask_llm_count"] = count + 1
+                    else:
+                        ask_llm_cached.clear()  # do not cache failures
+                        mode = tr(f"محرك القواعد — تعذر الاتصال بـ Claude: {txt}", f"Rules engine — Claude failed: {txt}")
+                history.append((question, answer, mode))
+        for q_, a_, m_ in reversed(history[-8:]):
+            with st.chat_message("user"):
+                st.markdown(q_)
+            with st.chat_message("assistant", avatar="🌤️"):
+                st.markdown(a_)
+                st.caption(m_)
+        if history and st.button(tr("مسح المحادثة", "Clear conversation"), key="ask_clear"):
+            st.session_state["ask_history"] = []
+            st.rerun()
+        st.caption(tr(
+            "الإجابات مبنية على توقعات الموقع للأيام الخمسة القادمة وليست تحذيرات رسمية. "
+            + ("" if api_key else "لتفعيل الإجابات الحوارية أضف المتغير ANTHROPIC_API_KEY في إعدادات الخادم."),
+            "Answers come from the site's five-day forecast and are not official warnings. "
+            + ("" if api_key else "To enable conversational answers, set ANTHROPIC_API_KEY on the server."),
+        ))
+
     if _CPAGE == "ask":
         api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
         st.markdown(f"<div class='sec-sub'>{tr('اسأل أي سؤال علمي عن الطقس والمناخ، وسيجيبك المعلّم الذكي بمستوى تختاره ويربط إجابته بحالة الطقس الحالية في الإمارات.', 'Ask any science question about weather and climate; the AI tutor answers at your chosen level and links it to current UAE weather.')}</div>",

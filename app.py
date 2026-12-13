@@ -31,6 +31,8 @@ import learner
 import culture
 import dashboard_ai
 import terrain_ai
+import warnings_ai
+import warn_archive
 import lab_physics
 import lab_views
 import calibrate
@@ -305,7 +307,7 @@ DAYS_EN = {"Monday": "Mon", "Tuesday": "Tue", "Wednesday": "Wed", "Thursday": "T
 DAYS_AR = {"Mon": "الإثنين", "Tue": "الثلاثاء", "Wed": "الأربعاء", "Thu": "الخميس", "Fri": "الجمعة", "Sat": "السبت", "Sun": "الأحد"}
 SEA_EN = {
     "أبوظبي قرب الساحل": "Abu Dhabi nearshore",
-    "عمق الخليج": "Arabian Gulf offshore",
+    "عرض الخليج العربي": "Arabian Gulf offshore",
     "الفجيرة قرب الساحل": "Fujairah nearshore",
     "عمق بحر عُمان": "Gulf of Oman offshore",
 }
@@ -644,7 +646,7 @@ def fetch_live(stations: Dict[str, Dict], cycle: str) -> Tuple[bool, Any]:
     extra_vars = ("lifted_index,convective_inhibition,boundary_layer_height,total_column_integrated_water_vapour,"
                   "windspeed_925hPa,winddirection_925hPa,windspeed_850hPa,winddirection_850hPa,windspeed_700hPa,"
                   "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm")
-    hourly_vars = "temperature_2m,apparent_temperature,relative_humidity_2m,cape,winddirection_10m,windspeed_10m,windgusts_10m,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_500hPa,temperature_850hPa,temperature_500hPa,cloudcover_low,precipitation_probability,visibility,dew_point_2m"
+    hourly_vars = "temperature_2m,apparent_temperature,relative_humidity_2m,cape,winddirection_10m,windspeed_10m,windgusts_10m,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_500hPa,temperature_850hPa,temperature_500hPa,cloudcover_low,precipitation_probability,visibility,dew_point_2m,precipitation"
     try:
         lats = ",".join(str(s["lat"]) for s in stations.values())
         lons = ",".join(str(s["lon"]) for s in stations.values())
@@ -793,6 +795,8 @@ def compute_probs(hourly, api_times, name, coords, dt):
     wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = 0.0
     cape = moisture = lapse = 0.0
     t500 = -10.0
+    precip = 0.0
+    cams_ = None
     why = {}
     try:
         i = int(np.argmin([abs((t - dt).total_seconds()) for t in api_times]))
@@ -821,6 +825,7 @@ def compute_probs(hourly, api_times, name, coords, dt):
             _CAL_RUN = load_calibration()
         fp = _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
         cams_ = (_CAMS_RUN.get(name) or {}).get(dt.strftime("%Y-%m-%dT%H:00"))
+        precip = g("precipitation", 0.0)
         res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_)
         storm, fog, alkous, shamal, drizzle, why = res["storm"], res["fog"], res["kous"], res["dust"], res["rain"], res["why"]
     except Exception:
@@ -829,6 +834,7 @@ def compute_probs(hourly, api_times, name, coords, dt):
         "storm": storm, "fog": fog, "alkous": alkous, "drizzle": drizzle, "shamal": shamal,
         "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir,
         "cape": cape, "moisture": moisture, "lapse": lapse, "why": why, "t500": t500,
+        "precip": precip, "cams": cams_,
     }
 
 # ---------------------------------------------------------------------------
@@ -1148,6 +1154,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "Temp Spread": round(max(p["temp"] for p in probs) - min(p["temp"] for p in probs), 1),
                     "CAPE": round(avg("cape")), "Moisture": round(avg("moisture")), "Lapse": round(avg("lapse"), 1),
                     "T500": round(avg("t500"), 1),
+                    "Rain mm": round(avg("precip"), 1),
+                    "CAMS Dust": (round(probs[0]["cams"]) if probs[0].get("cams") is not None else None),
                     "Why Storm": _why("storm", "storm"), "Why Fog": _why("fog", "fog"),
                     "Why Kous": _why("kous", "alkous"), "Why Dust": _why("shamal", "shamal"),
                 })
@@ -1454,126 +1462,85 @@ def rain_words(level: int) -> str:
     return tr("خفيفة", "light")
 
 
-alerts = []
-if not df.empty:
-    checks = [
-        ("Fog Probability", 0, 3, "تحذير ضباب", "Fog warning", "تدني الرؤية", "reduced visibility"),  # threshold handled per sector
-        ("Storm Probability", 78, 2, "تحذير عواصف", "Storm warning", "عواصف رعدية وأمطار", "thunderstorms and rain"),
-        ("Shamal Index", 48, 6, "تحذير غبار", "Dust warning", "غبار مثار", "raised dust"),
-        ("Wind", 45, 6, "تحذير رياح", "Wind warning", "رياح نشطة", "fresh winds"),
-        ("Drizzle Prob", 65, 6, "تحذير أمطار", "Rain warning", "احتمال أمطار", "a chance of rain"),
-    ]
-    for column, threshold, lead, title_ar, title_en, verb_ar, verb_en in checks:
-        found_areas = []
-        starts, ends = [], []
-        occurring = False
-        extra = ""
-        agree_frame = df[df["Agreement"] >= 2] if "Agreement" in df.columns else df
-        for sector in SECTOR_MAP:
-            # Per-sector fog thresholds based on geography
-            local_threshold = threshold
-            if column == "Fog Probability":
-                if sector in ("الظفرة", "الساحل الغربي"):
-                    local_threshold = 58
-                elif sector in ("المنطقة الوسطى", "العين"):
-                    local_threshold = 52
-                elif sector in ("دبي", "الشارقة وعجمان وأم القيوين"):
-                    local_threshold = 65
-                else:
-                    local_threshold = 70
-            found = hazard_window(agree_frame, column, local_threshold, sector, lead)
-            # Storms rarely form before late morning in the UAE
-            if column == "Storm Probability" and found:
-                start_time = found[0]
-                try:
-                    hour = int(start_time.split(" - ")[1].split(":")[0])
-                    if hour < 11 and not has_observed_storm():
-                        found = None
-                except Exception:
-                    pass
-            if not found:
-                continue
-            start, end, level, stations, is_now, direction, wind_min, wind_max, vis = found
-            place = SECTOR_EN.get(sector, sector) if lang == "en" else sector
-            found_areas.append(f"{place} ({level}%)")
-            starts.append(start)
-            ends.append(end)
-            if column == "Fog Probability":
-                fogged = observed_fog_stations()
-                # Map stations roughly to sectors
-                station_sector = {"OMAL": "العين", "OMAA": "أبوظبي", "OMDB": "دبي", "OMFJ": "الفجيرة", "OMSJ": "الشارقة", "OMRK": "رأس الخيمة", "OMDW": "دبي"}
-                occurring = occurring or (is_now and any(station_sector.get(s, "") == sector for s in fogged))
-            else:
-                occurring = occurring or (is_now and has_observed_storm())
-            names = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
-            wind_bit = tr(
-                f" الرياح {names[int((direction + 22.5) // 45) % 8]} تتراوح بين {wind_min:.0f} و {wind_max:.0f} كم/س.",
-                f" Wind {direction:.0f}° ranging {wind_min:.0f} to {wind_max:.0f} km/h.",
-            )
-            vis_bit = tr(f" أدنى رؤية متوقعة {vis:.0f} م.", f" Lowest expected visibility {vis:.0f} m.")
-            extra = wind_bit + vis_bit
-            if column == "Drizzle Prob":
-                extra += tr(f" الشدة {rain_words(level)}.", f" Intensity {rain_words(level)}.")
-        if not found_areas:
-            continue
-        joiner = "، " if lang == "ar" else ", "
-        phase = tr("حدوث الآن: ", "Occurring now: ") if occurring else ""
-        alerts.append(tr(
-            f"{title_ar}: {phase}{verb_ar} على {joiner.join(found_areas)}. من {min(starts)} إلى {max(ends)}.{extra}",
-            f"{title_en}: {phase}{verb_en} over {joiner.join(found_areas)}. From {min(starts)} until {max(ends)}.{extra}",
-        ))
-
 @st.cache_data(ttl=3600, show_spinner=False)
-def sea_alert_data() -> List[Tuple[str, float, bool]]:
-    """Raw sea-state peaks (name, peak metres, already high now). Language-free so it caches safely."""
-    points ={"الخليج قرب أبوظبي": (24.50, 54.35), "عمق الخليج": (25.20, 53.40), "بحر عُمان قرب الفجيرة": (25.15, 56.45), "عمق بحر عُمان": (25.00, 57.20)}
+def sea_points_data() -> Dict[str, Dict[str, list]]:
+    """Waves (height, period) and wind over both seas for 48 hours. Language-free so it caches safely."""
+    pts = warnings_ai.SEA_POINTS
+    lats = ",".join(str(v[2]) for v in pts.values())
+    lons = ",".join(str(v[3]) for v in pts.values())
+    out: Dict[str, Dict[str, list]] = {}
     try:
-        response = om_get(
-            om_url("marine"),
-            params={
-                "latitude": ",".join(str(v[0]) for v in points.values()),
-                "longitude": ",".join(str(v[1]) for v in points.values()),
-                "hourly": "wave_height",
-                "forecast_days": 2,
-                "timezone": "Asia/Dubai",
-            },
-            timeout=25,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        rows = payload if isinstance(payload, list) else [payload]
+        r = om_get(om_url("marine"), {"latitude": lats, "longitude": lons, "hourly": "wave_height,wave_period",
+                                      "forecast_days": 2, "timezone": "Asia/Dubai"}, timeout=25)
+        r.raise_for_status()
+        rows = r.json()
+        rows = rows if isinstance(rows, list) else [rows]
+        for k, row in zip(pts, rows):
+            h = row.get("hourly") or {}
+            out[k] = {"time": h.get("time") or [], "wave": h.get("wave_height") or [], "period": h.get("wave_period") or []}
     except Exception:
-        return []
-    found = []
-    for (name, _), row in zip(points.items(), rows):
-        hourly = row.get("hourly") or {}
-        heights = hourly.get("wave_height") or []
-        upcoming = [safe_num(h, 0) for h in heights[:7]]
-        if not upcoming or max(upcoming) < 1.0:
-            continue
-        found.append((name, max(upcoming), upcoming[0] >= 1.0))
-    return found
+        return {}
+    try:
+        r = om_get(om_url("forecast"), {"latitude": lats, "longitude": lons,
+                                        "hourly": "wind_speed_10m,wind_gusts_10m,wind_direction_10m",
+                                        "forecast_days": 2, "timezone": "Asia/Dubai"}, timeout=25)
+        if r.status_code == 200:
+            rows = r.json()
+            rows = rows if isinstance(rows, list) else [rows]
+            for k, row in zip(pts, rows):
+                h = row.get("hourly") or {}
+                if k in out and h.get("time") == out[k]["time"]:
+                    out[k].update({"wind": h.get("wind_speed_10m") or [], "gust": h.get("wind_gusts_10m") or [],
+                                   "wind_dir": h.get("wind_direction_10m") or []})
+    except Exception:
+        pass
+    return out
 
 
-SEA_POINT_EN = {
-    "الخليج قرب أبوظبي": "Gulf near Abu Dhabi",
-    "عمق الخليج": "Offshore Gulf",
-    "بحر عُمان قرب الفجيرة": "Sea of Oman near Fujairah",
-    "عمق بحر عُمان": "Offshore Sea of Oman",
-}
+_now_w = pd.Timestamp(uae_now).floor("h")
+warn_cards: List[Dict[str, Any]] = []
+if not df.empty:
+    try:
+        _ts_w = dict(zip(timeline_str, timeline))
+        _wdf = df.assign(TS=pd.to_datetime(df["Time"].map(_ts_w))).dropna(subset=["TS"])
+        _icao_sector = {"OMAL": "العين", "OMAA": "أبوظبي", "OMDB": "دبي", "OMFJ": "الساحل الشرقي", "OMSJ": "الشارقة وعجمان وأم القيوين",
+                        "OMRK": "رأس الخيمة", "OMDW": "دبي"}
+        _fog_now = {_icao_sector[c] for c in observed_fog_stations() if c in _icao_sector}
+        warn_cards = warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, lang, observed_storm=has_observed_storm(),
+                                               fog_now_sectors=_fog_now, vis_from_dust=dustlib.visibility_km)
+    except Exception as _exc:
+        warn_cards = []
+        if os.getenv("DEBUG_WARN"):
+            raise
+try:
+    warn_cards += warnings_ai.sea_warnings(sea_points_data(), _now_w, lang)
+except Exception:
+    pass
+warn_cards.sort(key=lambda w: (-w["level"], w["start"]))
 
 
-def sea_alerts() -> List[str]:
-    lines = []
-    for name, peak, now_high in sea_alert_data():
-        feet = peak * 3.28084
-        lines.append(tr(
-            f"تحذير اضطراب بحر — {'الآن' if now_high else 'خلال 6 ساعات'}: {name}، ارتفاع الموج {feet:.0f} قدم ({peak:.1f} م).",
-            f"Sea warning — {'now' if now_high else 'within 6 hours'}: {SEA_POINT_EN.get(name, name)}, waves {feet:.0f} ft ({peak:.1f} m).",
-        ))
-    return lines
+@st.cache_data(ttl=600, show_spinner=False)
+def warn_register(sig: str, now_iso: str) -> Dict[str, Any]:
+    """Monthly register: assigns the serial numbers and archives every warning (GitHub branch when a token is set)."""
+    cards_ = json.loads(sig)
+    return warn_archive.sync(warn_archive.default_store(), cards_, pd.Timestamp(now_iso))
 
-alerts.extend(sea_alerts())
+
+try:   # the register is kept in Arabic whatever the visitor's language; numbers match through language-free keys
+    _cards_ar = warn_cards if lang == "ar" else (
+        warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar", vis_from_dust=dustlib.visibility_km)
+        + warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar")) if not df.empty else warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar")
+    _sig = json.dumps([{"kind": c["kind"], "level": c["level"], "keys": c.get("keys", []), "areas": c["areas"],
+                        "start": pd.Timestamp(c["start"]).isoformat(), "end": pd.Timestamp(c["end"]).isoformat(),
+                        "details": c["details"]} for c in _cards_ar if c.get("keys")], ensure_ascii=False, sort_keys=True)
+    _reg = warn_register(_sig, _now_w.isoformat())
+    for c in warn_cards:
+        if c.get("keys"):
+            c["serial"] = warn_archive.serial_for(c, _reg)
+except Exception:
+    if os.getenv("DEBUG_WARN"):
+        raise
+alerts = [warnings_ai.to_text(w, lang) for w in warn_cards]
 
 @st.cache_data(ttl=600, show_spinner=False)
 def fetch_nowcast() -> Tuple[bool, Any]:
@@ -1605,10 +1572,13 @@ if now_ok:
         if rain >= 0.2 or code in (80, 81, 82, 95, 96, 99, 61, 63, 65):
             wet.append(f"{name} ({rain:.1f} مم)")
     if wet:
-        alerts.insert(0, tr(
-            f"تنبيه حدوث: مطر أو سحب رعدية على {'، '.join(wet)}.",
-            f"Occurrence alert: rain or thunder at {', '.join(wet)}.",
-        ))
+        _now_card = {"kind": "now", "icon": "🛰️", "title": tr("تنبيه حدوث", "Occurrence alert"), "level": 1,
+                     "areas": wet, "start": _now_w, "end": _now_w + pd.Timedelta(hours=1), "now": True, "observed": True,
+                     "period": tr("رُصد في الساعة الأخيرة", "Observed in the last hour"),
+                     "details": [tr("مطر أو سحب رعدية فعلية وفق الرصد الآني", "Actual rain or thunder cloud in the current analysis")],
+                     "advice": tr("تابع التحديثات وتجنّب الأودية عند اشتداد الهطول.", "Follow updates and keep away from wadis if rain intensifies.")}
+        warn_cards.insert(0, _now_card)
+        alerts.insert(0, warnings_ai.to_text(_now_card, lang))
 badge = len(alerts)
 try:
     state_path = "/tmp/71wm_alert_state.txt"
@@ -1761,7 +1731,7 @@ def density(frame: pd.DataFrame, z: str, lat=24.4, lon=54.6, zoom=5.5, title="")
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_wave_points() -> pd.DataFrame:
     points = {
-        "أبوظبي قرب الساحل": (24.50, 54.35), "عمق الخليج": (25.20, 53.40),
+        "أبوظبي قرب الساحل": (24.50, 54.35), "عرض الخليج العربي": (25.20, 53.40),
         "دبي البحرية": (25.20, 55.05), "رأس الخيمة": (25.90, 55.90),
         "الفجيرة قرب الساحل": (25.15, 56.45), "عمق بحر عُمان": (25.00, 57.20),
         "خورفكان": (25.35, 56.45), "كلباء": (25.00, 56.45),
@@ -1839,6 +1809,18 @@ if _PAGE == "control":
 .cc-alert{{direction:{_dir1};text-align:{_al1};border-radius:20px;padding:14px 18px;margin:6px 0 14px;position:relative;overflow:hidden}}
 .cc-alert.red{{background:linear-gradient(120deg,#450a0a,#7f1d1d 60%,#991b1b);border:1px solid #fca5a5;box-shadow:0 14px 34px rgba(127,29,29,.35)}}
 .cc-alert.ok{{background:linear-gradient(120deg,#ecfdf5,#f0fdf4);border:1px solid #86efac;padding:10px 16px}}
+.cc-alert.amber{{background:linear-gradient(120deg,#422006,#713f12 60%,#854d0e);border:1px solid #fcd34d;box-shadow:0 14px 34px rgba(113,63,18,.3)}}
+.cc-alert.amber *{{color:#fff !important}}
+.wn-card{{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);border-inline-start:5px solid var(--lv);border-radius:14px;padding:10px 14px;margin-top:10px}}
+.wn-card *{{color:#fff !important}}
+.wn-hd{{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:16.5px}}
+.wn-ic{{font-size:20px}}
+.wn-lv{{background:var(--lv);border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:900}}
+.wn-now{{background:rgba(255,255,255,.18);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800}}
+.wn-row{{font-size:14.5px;margin-top:6px;line-height:1.7}}
+.wn-row span{{display:inline-block;min-width:64px;opacity:.75;font-weight:800;margin-inline-end:6px}}
+.wn-dt{{margin:6px 0 4px;padding-inline-start:20px;font-size:14.5px;line-height:1.8}}
+.wn-adv{{font-size:13.5px;opacity:.9;border-top:1px dashed rgba(255,255,255,.25);padding-top:6px;margin-top:4px}}
 .cc-alert.sit{{background:linear-gradient(120deg,#1e1b4b,#312e81 70%,#1e3a8a);border:1px solid #a5b4fc;box-shadow:0 14px 34px rgba(49,46,129,.3)}}
 .cc-alert .hd{{display:flex;align-items:center;gap:10px;font-weight:900;font-size:18px}}
 .cc-alert.red *, .cc-alert.sit *{{color:#fff !important}}
@@ -1853,9 +1835,10 @@ if _PAGE == "control":
 @keyframes ccShine{{from{{transform:translateX(-100%)}}to{{transform:translateX(100%)}}}}
 </style>""", unsafe_allow_html=True)
     if alerts:
-        st.markdown(f"<div class='cc-alert red'><div class='hd'><span class='cc-ping'></span>⚠️ {tr('التحذيرات النشطة', 'Active warnings')} "
+        _box = "red" if max(w_["level"] for w_ in warn_cards) >= 2 else "amber"
+        st.markdown(f"<div class='cc-alert {_box}'><div class='hd'><span class='cc-ping'></span>⚠️ {tr('التحذيرات النشطة', 'Active warnings')} "
                     f"<span style='margin-inline-start:auto;font-size:13px;background:rgba(255,255,255,.15);padding:3px 10px;border-radius:99px'>{len(alerts)}</span></div>"
-                    + "".join(f"<p>{line}</p>" for line in alerts) + "</div>", unsafe_allow_html=True)
+                    + "".join(warnings_ai.card_html(w_, lang) for w_ in warn_cards) + "</div>", unsafe_allow_html=True)
     else:
         st.markdown(f"<div class='cc-alert ok'><div class='hd' style='font-size:15px'><span class='cc-ping'></span>"
                     f"{tr('لا تحذيرات ضمن مهلة النشر (6 ساعات للغبار والرياح والمطر والبحر، و3 ساعات للعواصف والضباب).', 'No warnings inside the lead window (6 h for dust, wind, rain and sea; 3 h for storms and fog).')}</div></div>",
@@ -2058,7 +2041,7 @@ if _PAGE == "control":
     if not _sea_df.empty:
         st.markdown(f"<div class='sec-title'>🌊 {tr('البحر الآن', 'Sea now')}</div>", unsafe_allow_html=True)
         sea_cards = []
-        for i, name in enumerate(("أبوظبي قرب الساحل", "عمق الخليج", "دبي البحرية", "رأس الخيمة", "الفجيرة قرب الساحل", "عمق بحر عُمان")):
+        for i, name in enumerate(("أبوظبي قرب الساحل", "عرض الخليج العربي", "دبي البحرية", "رأس الخيمة", "الفجيرة قرب الساحل", "عمق بحر عُمان")):
             hit = _sea_df[_sea_df["Station"] == name]
             if hit.empty:
                 continue
@@ -2083,7 +2066,7 @@ if _PAGE == "control":
             coast = now_df[now_df["Longitude"] < 55.2]
             oman = now_df[now_df["Longitude"] >= 56.1]
             if not coast.empty:
-                wind_note += tr(f"رياح الخليج {_cdir(coast)} {coast['Wind'].mean():.0f} كم/س. ", f"Gulf wind {_cdir(coast)} {coast['Wind'].mean():.0f} km/h. ")
+                wind_note += tr(f"رياح الخليج العربي {_cdir(coast)} {coast['Wind'].mean():.0f} كم/س. ", f"Arabian Gulf wind {_cdir(coast)} {coast['Wind'].mean():.0f} km/h. ")
             if not oman.empty:
                 wind_note += tr(f"رياح بحر عُمان {_cdir(oman)} {oman['Wind'].mean():.0f} كم/س.", f"Gulf of Oman wind {_cdir(oman)} {oman['Wind'].mean():.0f} km/h.")
         st.markdown(f"""<style>
@@ -3029,6 +3012,55 @@ if _PAGE == "bulletin":
                 st.markdown(card, unsafe_allow_html=True)
 
     AI_CTX["bulletin"] = "\n\n".join(texts[:2])
+
+    # ---------------- monthly warnings register ----------------
+    st.markdown(f"<div class='sec-title' style='margin-top:22px'><span>🗂️</span>{tr('سجل التحذيرات الشهري', 'Monthly warnings register')}</div>"
+                f"<div class='sec-sub'>{tr('كل تحذير يُرقَّم حسب نوعه ويبدأ الترقيم من جديد أول كل شهر، ويُحفظ هنا ببدايته ونهايته وخصائصه وكل تحديثاته. يمكنك تحميل سجل أي شهر.', 'Every warning is numbered by type, restarting each month, and kept here with its start, end, characteristics and updates. Download any month.')}</div>",
+                unsafe_allow_html=True)
+
+    @st.cache_data(ttl=300, show_spinner=False)
+    def _reg_months() -> List[str]:
+        try:
+            return warn_archive.default_store().months()
+        except Exception:
+            return []
+
+    @st.cache_data(ttl=300, show_spinner=False)
+    def _reg_doc(ym: str) -> Dict[str, Any]:
+        try:
+            return warn_archive.default_store().read(ym)[0] or warn_archive.new_doc(ym)
+        except Exception:
+            return warn_archive.new_doc(ym)
+
+    _cur_m = warn_archive.month_key(_now_w)
+    _months = sorted(set(_reg_months()) | {_cur_m}, reverse=True)
+    _m_lbl = lambda ym: (f"{warnings_ai.MONTHS_AR[int(ym[5:]) - 1]} {ym[:4]}" if lang == "ar" else pd.Timestamp(ym + "-01").strftime("%B %Y")) + \
+        (tr(" (الشهر الجاري)", " (current)") if ym == _cur_m else "")
+    _ym = st.selectbox(tr("الشهر", "Month"), _months, format_func=_m_lbl, key="reg_month")
+    _doc = _reg_doc(_ym)
+    _frame = warn_archive.to_frame(_doc, lang)
+    if _frame.empty:
+        st.info(tr("لا توجد تحذيرات مسجلة لهذا الشهر.", "No warnings recorded for this month."))
+    else:
+        _cnt = {}
+        for r_ in _doc["warnings"]:
+            _cnt[r_["kind"]] = _cnt.get(r_["kind"], 0) + 1
+        st.markdown("<div style='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px'>" + "".join(
+            f"<span style='background:#eef2ff;color:#3730a3;border-radius:999px;padding:5px 12px;font-weight:800;font-size:14px'>"
+            f"{(warn_archive.KIND_AR if lang == 'ar' else warn_archive.KIND_EN).get(k_, k_)}: <bdi>{v_}</bdi></span>" for k_, v_ in _cnt.items()) + "</div>",
+                    unsafe_allow_html=True)
+        st.dataframe(_frame, hide_index=True, use_container_width=True)
+    _d1, _d2 = st.columns(2)
+    _d1.download_button(tr("⬇️ تحميل السجل (Excel / CSV)", "⬇️ Download register (Excel / CSV)"), warn_archive.to_csv(_doc, lang),
+                        file_name=f"71wm_warnings_{_ym}.csv", mime="text/csv", use_container_width=True, disabled=_frame.empty)
+    _d2.download_button(tr("⬇️ تحميل البيانات الكاملة (JSON)", "⬇️ Download full data (JSON)"),
+                        json.dumps(_doc, ensure_ascii=False, indent=1).encode("utf-8"),
+                        file_name=f"71wm_warnings_{_ym}.json", mime="application/json", use_container_width=True, disabled=_frame.empty)
+    if _ym == _cur_m:
+        st.caption(tr("الشهر الجاري ما زال مفتوحاً؛ يكتمل سجله مع نهاية الشهر.", "The current month is still open; its register is complete at month end."))
+    if not warn_archive.default_store().durable and st.session_state.get("lab_ok"):
+        st.warning(tr("ملاحظة للمسؤول: السجل محفوظ مؤقتاً على الخادم. أضف WARN_ARCHIVE_TOKEN في Render ليُحفظ دائماً في المستودع.",
+                      "Admin note: the register is only kept on the server. Add WARN_ARCHIVE_TOKEN on Render to keep it permanently in the repository."))
     if texts:
         st.download_button(
             tr("⬇️ تنزيل نص النشرة", "⬇️ Download bulletin text"),
@@ -4181,7 +4213,7 @@ if _PAGE == "lab" and lab_gate():
                     "dunes": tr("كثبان", "Dunes"), "gravel": tr("سهل حصوي", "Gravel plain")}
         tbl = pd.DataFrame([{
             tr("المحطة", "Station"): station_label(n), tr("الارتفاع م", "Elev m"): p_["elev"], tr("الانحدار°", "Slope°"): p_["slope"],
-            tr("الموقع النسبي م", "Relative height m"): p_["tpi"], tr("عن الخليج كم", "To Gulf km"): p_["d_gulf"],
+            tr("الموقع النسبي م", "Relative height m"): p_["tpi"], tr("عن الخليج العربي كم", "To Arabian Gulf km"): p_["d_gulf"],
             tr("عن بحر عُمان كم", "To Gulf of Oman km"): p_["d_oman"], tr("عن قمة الحجر كم", "To Hajar crest km"): p_["d_hajar"],
             tr("الجهة", "Side"): side_lbl[p_["side"]], tr("السطح", "Surface"): surf_lbl.get(p_["surface"], p_["surface"]),
         } for n, p_ in _prof.items()])

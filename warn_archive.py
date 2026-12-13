@@ -1,0 +1,272 @@
+"""
+Monthly warning register for 71wm.
+
+Every warning gets a serial number per type that restarts each month: تحذير ضباب (1), (2), ...
+A warning keeps its number while it is updated (level raised, period extended, new areas); a new
+episode of the same type takes the next number. The register for each month is one JSON file kept in
+the repository on a separate branch (warnings-archive), so it survives server restarts and redeploys
+and does not trigger a redeploy of the site. Without a token it falls back to a local file.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import csv
+import io
+import json
+import os
+from typing import Callable, Dict, List, Optional, Tuple
+
+import pandas as pd
+
+EPISODE_GAP_H = 3          # a warning that comes back within 3 h of the previous end is the same episode
+CANCEL_AFTER_H = 2         # a warning that vanished before its end and stayed away 2 h is closed early
+TOUCH_EVERY_H = 1          # "last seen" is refreshed at most hourly, to keep writes rare
+KIND_AR = {"fog": "تحذير ضباب", "storm": "تحذير عواصف رعدية", "rain": "تحذير أمطار", "dust": "تحذير غبار",
+           "wind": "تحذير رياح نشطة", "sea": "تحذير اضطراب بحر", "now": "تنبيه حدوث"}
+KIND_EN = {"fog": "Fog warning", "storm": "Thunderstorm warning", "rain": "Rain warning", "dust": "Dust warning",
+           "wind": "Strong wind warning", "sea": "Marine warning", "now": "Occurrence alert"}
+STATUS_AR = {"active": "ساري", "ended": "انتهى", "cancelled": "انتهى مبكراً"}
+STATUS_EN = {"active": "In force", "ended": "Ended", "cancelled": "Ended early"}
+LEVEL_AR = {1: "أصفر", 2: "برتقالي", 3: "أحمر"}
+LEVEL_EN = {1: "Yellow", 2: "Orange", 3: "Red"}
+
+
+def month_key(ts: pd.Timestamp) -> str:
+    return f"{ts.year}-{ts.month:02d}"
+
+
+def prev_month_key(ts: pd.Timestamp) -> str:
+    p = (ts.replace(day=1) - pd.Timedelta(days=1))
+    return month_key(p)
+
+
+def new_doc(ym: str) -> Dict:
+    return {"month": ym, "counters": {}, "warnings": []}
+
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+class LocalStore:
+    """Files on the server's disk (fallback; lost on restart)."""
+
+    def __init__(self, folder: str = "/tmp/71wm_warnings"):
+        self.folder = folder
+        os.makedirs(folder, exist_ok=True)
+        self.durable = False
+
+    def read(self, ym: str) -> Tuple[Optional[Dict], Optional[str]]:
+        path = os.path.join(self.folder, f"{ym}.json")
+        if not os.path.exists(path):
+            return None, None
+        raw = open(path, encoding="utf-8").read()
+        return json.loads(raw), hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+    def write(self, ym: str, doc: Dict, token: Optional[str]) -> bool:
+        path = os.path.join(self.folder, f"{ym}.json")
+        current = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+        if (current is None) != (token is None) or (current is not None and hashlib.sha1(current.encode("utf-8")).hexdigest() != token):
+            return False                       # someone else wrote meanwhile
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+        return True
+
+    def months(self) -> List[str]:
+        return sorted((f[:-5] for f in os.listdir(self.folder) if f.endswith(".json")), reverse=True)
+
+
+class GitHubStore:
+    """One JSON file per month in warnings/ on a separate branch of the repository (contents API, sha-guarded)."""
+
+    def __init__(self, repo: str, token: str = "", branch: str = "warnings-archive",
+                 get: Optional[Callable] = None, put: Optional[Callable] = None, post: Optional[Callable] = None):
+        import requests
+        self.repo, self.token, self.branch = repo, token, branch
+        self._get, self._put, self._post = get or requests.get, put or requests.put, post or requests.post
+        self.durable = True
+
+    def _h(self) -> Dict[str, str]:
+        h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+        if self.token:
+            h["Authorization"] = f"Bearer {self.token}"
+        return h
+
+    def _url(self, path: str) -> str:
+        return f"https://api.github.com/repos/{self.repo}/contents/{path}"
+
+    def read(self, ym: str) -> Tuple[Optional[Dict], Optional[str]]:
+        r = self._get(self._url(f"warnings/{ym}.json"), headers=self._h(), params={"ref": self.branch}, timeout=20)
+        if r.status_code == 404:
+            return None, None
+        if r.status_code != 200:
+            raise RuntimeError(f"GitHub read {r.status_code}")
+        js = r.json()
+        return json.loads(base64.b64decode(js["content"]).decode("utf-8")), js["sha"]
+
+    def _ensure_branch(self) -> None:
+        r = self._get(f"https://api.github.com/repos/{self.repo}/git/ref/heads/{self.branch}", headers=self._h(), timeout=20)
+        if r.status_code == 200:
+            return
+        base = None
+        for b in ("main", "master"):
+            rb = self._get(f"https://api.github.com/repos/{self.repo}/git/ref/heads/{b}", headers=self._h(), timeout=20)
+            if rb.status_code == 200:
+                base = rb.json()["object"]["sha"]
+                break
+        if base:
+            self._post(f"https://api.github.com/repos/{self.repo}/git/refs", headers=self._h(),
+                       json={"ref": f"refs/heads/{self.branch}", "sha": base}, timeout=20)
+
+    def write(self, ym: str, doc: Dict, token: Optional[str]) -> bool:
+        if not self.token:
+            return False
+        body = {"message": f"Warnings register {ym}", "branch": self.branch,
+                "content": base64.b64encode(json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8")).decode()}
+        if token:
+            body["sha"] = token
+        r = self._put(self._url(f"warnings/{ym}.json"), headers=self._h(), json=body, timeout=25)
+        if r.status_code == 404 or (r.status_code == 422 and "branch" in r.text.lower()):
+            self._ensure_branch()
+            r = self._put(self._url(f"warnings/{ym}.json"), headers=self._h(), json=body, timeout=25)
+        return r.status_code in (200, 201)        # 409/422 = changed meanwhile: caller re-reads and retries
+
+    def months(self) -> List[str]:
+        r = self._get(self._url("warnings"), headers=self._h(), params={"ref": self.branch}, timeout=20)
+        if r.status_code != 200:
+            return []
+        return sorted((x["name"][:-5] for x in r.json() if x.get("name", "").endswith(".json")), reverse=True)
+
+
+def default_store():
+    token = (os.getenv("WARN_ARCHIVE_TOKEN") or "").strip()
+    repo = os.getenv("WARN_ARCHIVE_REPO", "alkindi72/JM72-Weather-Model")
+    if token:
+        return GitHubStore(repo, token)
+    return LocalStore(os.getenv("WARN_ARCHIVE_DIR", "/tmp/71wm_warnings"))
+
+
+# ---------------------------------------------------------------------------
+# Register logic
+# ---------------------------------------------------------------------------
+def _ts(x) -> pd.Timestamp:
+    return pd.Timestamp(x)
+
+
+def _same_episode(rec: Dict, card: Dict) -> bool:
+    return (rec["kind"] == card["kind"] and set(rec["keys"]) & set(card["keys"])
+            and _ts(card["start"]) <= _ts(rec["end"]) + pd.Timedelta(hours=EPISODE_GAP_H))
+
+
+def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[List[Dict]] = None) -> bool:
+    """Update the month's register with the warnings in force now. Returns True when something changed."""
+    changed = False
+    recs = doc["warnings"]
+    for c in carried or []:                     # episodes still running from last month keep their number
+        if not any(r.get("from_month") == c["month"] and r["serial"] == c["serial"] and r["kind"] == c["kind"] for r in recs):
+            recs.append({**c, "from_month": c["month"]})
+            changed = True
+    active = [r for r in recs if r["status"] == "active"]
+    matched = set()
+    for c in cards:
+        if c.get("kind") not in KIND_AR or not c.get("keys"):
+            continue
+        rec = next((r for r in active if _same_episode(r, c)), None)
+        if rec is None:
+            n = doc["counters"].get(c["kind"], 0) + 1
+            doc["counters"][c["kind"]] = n
+            rec = {"serial": n, "month": doc["month"], "kind": c["kind"], "title": KIND_AR[c["kind"]], "level": c["level"],
+                   "keys": list(c["keys"]), "areas": list(c.get("areas_ar") or c["areas"]),
+                   "start": _ts(c["start"]).isoformat(), "end": _ts(c["end"]).isoformat(),
+                   "issued": now.isoformat(), "last_seen": now.isoformat(), "updates": 0, "status": "active",
+                   "details": list(c.get("details_ar") or c["details"])}
+            recs.append(rec)
+            active.append(rec)
+            changed = True
+        else:
+            upd = False
+            if c["level"] > rec["level"]:
+                rec["level"], upd = c["level"], True
+            new_keys = [k for k in c["keys"] if k not in rec["keys"]]
+            if new_keys:
+                rec["keys"] += new_keys
+                rec["areas"] += [a for a in (c.get("areas_ar") or c["areas"]) if a not in rec["areas"]]
+                upd = True
+            if _ts(c["end"]) > _ts(rec["end"]):
+                rec["end"], upd = _ts(c["end"]).isoformat(), True
+            if upd:
+                rec["updates"] = rec.get("updates", 0) + 1
+                rec["details"] = list(c.get("details_ar") or c["details"])
+                rec["last_seen"] = now.isoformat()
+                changed = True
+            elif now - _ts(rec["last_seen"]) >= pd.Timedelta(hours=TOUCH_EVERY_H):
+                rec["last_seen"] = now.isoformat()
+                changed = True
+        matched.add(id(rec))
+    for r in active:
+        if id(r) in matched:
+            continue
+        if now >= _ts(r["end"]):
+            r["status"], changed = "ended", True
+        elif now - _ts(r["last_seen"]) >= pd.Timedelta(hours=CANCEL_AFTER_H):
+            r["status"], r["end"], changed = "cancelled", _ts(r["last_seen"]).isoformat(), True
+    return changed
+
+
+def sync(store, cards: List[Dict], now: pd.Timestamp, tries: int = 4) -> Dict:
+    """Read-modify-write with optimistic locking. Returns the current month's register."""
+    ym = month_key(now)
+    doc: Dict = new_doc(ym)
+    for _ in range(tries):
+        doc, tok = store.read(ym)
+        doc = doc or new_doc(ym)
+        carried = []
+        if not doc["warnings"] and not doc["counters"]:      # first write of the month: continue running episodes
+            prev, _t = store.read(prev_month_key(now))
+            carried = [r for r in (prev or {}).get("warnings", []) if r["status"] == "active" and not r.get("from_month")]
+        if not merge(doc, cards, now, carried):
+            return doc
+        if store.write(ym, doc, tok):
+            return doc
+    return doc
+
+
+def serial_for(card: Dict, doc: Dict) -> Optional[int]:
+    """Number to show on a card (works for any display language through the language-free keys)."""
+    for r in doc.get("warnings", []):
+        if r["status"] == "active" and _same_episode(r, card):
+            return r["serial"]
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Export
+# ---------------------------------------------------------------------------
+def to_frame(doc: Dict, lang: str = "ar") -> pd.DataFrame:
+    ar = lang == "ar"
+    rows = []
+    for r in sorted(doc.get("warnings", []), key=lambda r: (r["kind"], r.get("from_month", ""), r["serial"])):
+        kind = KIND_AR.get(r["kind"], r["kind"]) if ar else KIND_EN.get(r["kind"], r["kind"])
+        num = f"{r['serial']}" + ((" (من الشهر السابق)" if ar else " (from previous month)") if r.get("from_month") else "")
+        rows.append({
+            ("النوع" if ar else "Type"): kind, ("الرقم" if ar else "No."): num,
+            ("المستوى" if ar else "Level"): (LEVEL_AR if ar else LEVEL_EN).get(r["level"], r["level"]),
+            ("المناطق" if ar else "Areas"): "، ".join(r["areas"]) if ar else ", ".join(r["areas"]),
+            ("البداية" if ar else "Start"): _ts(r["start"]).strftime("%Y-%m-%d %H:%M"),
+            ("النهاية" if ar else "End"): _ts(r["end"]).strftime("%Y-%m-%d %H:%M"),
+            ("الإصدار" if ar else "Issued"): _ts(r["issued"]).strftime("%Y-%m-%d %H:%M"),
+            ("التحديثات" if ar else "Updates"): r.get("updates", 0),
+            ("الحالة" if ar else "Status"): (STATUS_AR if ar else STATUS_EN).get(r["status"], r["status"]),
+            ("الخصائص" if ar else "Characteristics"): " | ".join(r.get("details", [])),
+        })
+    return pd.DataFrame(rows)
+
+
+def to_csv(doc: Dict, lang: str = "ar") -> bytes:
+    """UTF-8 with BOM so Excel opens Arabic correctly."""
+    buf = io.StringIO()
+    to_frame(doc, lang).to_csv(buf, index=False, quoting=csv.QUOTE_MINIMAL)
+    return ("﻿" + buf.getvalue()).encode("utf-8")

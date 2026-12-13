@@ -19,7 +19,7 @@ permissions:
 jobs:
   calibrate:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 170
     steps:
       - name: Checkout code
         uses: actions/checkout@v4

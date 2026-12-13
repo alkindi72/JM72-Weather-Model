@@ -360,6 +360,7 @@ def best_lag(data: pd.DataFrame, ph: str, lags=range(-3, 4)) -> Dict:
 
 
 USE_MIN_BSS = 0.02
+CV_FOLDS = 5
 USE_MIN_EVENTS = 30
 
 
@@ -368,44 +369,53 @@ def train(data: pd.DataFrame, split: float = 0.7, window_h: int = 1) -> Dict:
     lags = {ph: best_lag(data, ph) for ph in PHENOMENA} if window_h > 1 else {}
     data = to_windows(data, window_h)
     data = data.sort_values("hour").reset_index(drop=True)
-    cut = data["hour"].quantile(split)
-    tr, te = data[data["hour"] <= cut], data[data["hour"] > cut]
+    # Blocked cross-validation by calendar month: every month is predicted by a model that never saw it,
+    # and every season (fog winters, storm summers) is tested, unlike a single cut in time.
+    months = data["hour"].dt.year * 12 + data["hour"].dt.month
+    fold = (months % CV_FOLDS).to_numpy()
     prior = np.array([0.0, 1.0, 0.0, 0.0])
     res = {}
     for ph in PHENOMENA:
         col, idx = ph, f"{ph}_i"
-        d_tr, d_te = tr.dropna(subset=[col, idx]), te.dropna(subset=[col, idx])
-        y_tr, y_te = d_tr[col].to_numpy(float), d_te[col].to_numpy(float)
-        ev = int(y_tr.sum())
-        lam = 4.0 + 400.0 / max(ev, 1)                     # few events → stay close to the physics
-        w = fit_logistic(design(d_tr[idx], d_tr["cls"].to_numpy()), y_tr, prior, lam)
-        raw_te = np.clip(d_te[idx].to_numpy(float) / 100, 0, 1)
-        cal_te = predict(w, d_te[idx], d_te["cls"].to_numpy())
-        clim = float(y_tr.mean()) if len(y_tr) else 0.0
-        b_raw, b_cal, b_cli = brier(raw_te, y_te), brier(cal_te, y_te), brier(np.full(len(y_te), clim), y_te)
+        ok_ = data[col].notna() & data[idx].notna()
+        d = data[ok_]
+        f_ = fold[ok_.to_numpy()]
+        y = d[col].to_numpy(float)
+        cls = d["cls"].to_numpy()
+        oof, clim_v = np.zeros(len(d)), np.zeros(len(d))
+        for k in range(CV_FOLDS):
+            tr_, te_ = f_ != k, f_ == k
+            if not te_.any():
+                continue
+            ev_k = int(y[tr_].sum())
+            w_k = fit_logistic(design(d[idx][tr_], cls[tr_]), y[tr_], prior, 4.0 + 400.0 / max(ev_k, 1))
+            oof[te_] = predict(w_k, d[idx][te_], cls[te_])
+            clim_v[te_] = y[tr_].mean() if tr_.any() else 0.0
+        raw = np.clip(d[idx].to_numpy(float) / 100, 0, 1)
+        ev_all = int(y.sum())
+        b_raw, b_cal, b_cli = brier(raw, y), brier(oof, y), brier(clim_v, y)
         bss_cal = round(1 - b_cal / b_cli, 3) if b_cli > 0 else None
-        thr = best_threshold(predict(w, d_tr[idx], d_tr["cls"].to_numpy()), y_tr) if ev >= 5 else 0.4
-        all_d = data.dropna(subset=[col, idx])
-        ev_all = int(all_d[col].sum())
-        w_all = fit_logistic(design(all_d[idx], all_d["cls"].to_numpy()), all_d[col].to_numpy(float), prior, 4.0 + 400.0 / max(ev_all, 1))
+        thr = best_threshold(oof, y) if ev_all >= 5 else 0.4
+        w_all = fit_logistic(design(d[idx], cls), y, prior, 4.0 + 400.0 / max(ev_all, 1))
+        a_ = auc(raw, y)
         res[ph] = {
             "coef": [round(float(x), 4) for x in w_all], "threshold": round(thr, 3),
-            "n_train": int(len(y_tr)), "n_test": int(len(y_te)), "events_train": ev, "events_test": int(y_te.sum()),
-            "events_total": ev_all, "base_rate": round(clim, 5),
-            "auc": round(auc(raw_te, y_te), 3) if auc(raw_te, y_te) is not None else None,
+            "n_train": int(len(y)), "n_test": int(len(y)), "events_train": ev_all, "events_test": ev_all,
+            "events_total": ev_all, "base_rate": round(float(y.mean()) if len(y) else 0.0, 5),
+            "auc": round(a_, 3) if a_ is not None else None,
             "lag": lags.get(ph),
-            # the site only uses a calibration that has proven itself on unseen data
-            "use": bool(bss_cal is not None and bss_cal >= USE_MIN_BSS and int(y_te.sum()) >= USE_MIN_EVENTS),
+            # the site only uses a calibration that has proven itself on months it never saw
+            "use": bool(bss_cal is not None and bss_cal >= USE_MIN_BSS and ev_all >= USE_MIN_EVENTS),
             "test": {
                 "brier_raw": round(b_raw, 5), "brier_cal": round(b_cal, 5), "brier_clim": round(b_cli, 5),
                 "bss_raw": round(1 - b_raw / b_cli, 3) if b_cli > 0 else None,
                 "bss_cal": bss_cal,
-                "raw": contingency(raw_te, y_te, 0.5), "cal": contingency(cal_te, y_te, thr),
-                "reliability_raw": reliability(raw_te, y_te), "reliability_cal": reliability(cal_te, y_te),
+                "raw": contingency(raw, y, 0.5), "cal": contingency(oof, y, thr),
+                "reliability_raw": reliability(raw, y), "reliability_cal": reliability(oof, y),
             },
-            "by_class": {c: {"events": int(all_d.loc[all_d["cls"] == c, col].sum()), "hours": int((all_d["cls"] == c).sum())} for c in CLASSES},
+            "by_class": {c: {"events": int(y[cls == c].sum()), "hours": int((cls == c).sum())} for c in CLASSES},
         }
-    return {"split_at": str(cut), "window_h": window_h, "results": res}
+    return {"split_at": f"cv{CV_FOLDS}", "cv_folds": CV_FOLDS, "window_h": window_h, "results": res}
 
 
 def usable(cal: Optional[Dict], ph: str) -> bool:

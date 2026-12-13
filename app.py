@@ -4090,8 +4090,11 @@ if _PAGE == "lab" and lab_gate():
                       "dust": tr("🌪️ الغبار", "🌪️ Dust"), "kous": tr("☁️ الكوس", "☁️ Al-Kous")}
             _win = int(_cal.get("window_h", 1) or 1)
             st.caption(tr(f"نافذة التحقق: {'ساعة بساعة' if _win == 1 else f'فترات من {_win} ساعات'} · " , f"Verification window: {'hour by hour' if _win == 1 else f'{_win}-hour periods'} · "))
-            st.caption(tr(f"آخر تدريب: {_cal.get('trained_at', '—')} · الفترة {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} مطارات · التقسيم الزمني للاختبار عند {str(_cal.get('split_at', ''))[:10]}",
-                          f"Last trained: {_cal.get('trained_at', '—')} · period {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} airports · test split at {str(_cal.get('split_at', ''))[:10]}"))
+            _cvn = _cal.get("cv_folds")
+            _test_ar = f"تحقق متقاطع: كل شهر يُختبر بنموذج لم يره ({_cvn} أجزاء)" if _cvn else f"التقسيم الزمني للاختبار عند {str(_cal.get('split_at', ''))[:10]}"
+            _test_en = f"cross-validated: each month is tested by a model that never saw it ({_cvn} folds)" if _cvn else f"test split at {str(_cal.get('split_at', ''))[:10]}"
+            st.caption(tr(f"آخر تدريب: {_cal.get('trained_at', '—')} · الفترة {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} مطارات · {_test_ar}",
+                          f"Last trained: {_cal.get('trained_at', '—')} · period {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} airports · {_test_en}"))
 
             def _fmt(x, pct=False):
                 if x is None or x != x:

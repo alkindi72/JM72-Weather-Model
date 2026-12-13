@@ -358,7 +358,7 @@ RICH = {
     "SHAMAL": (
         "رياح شمالية غربية تهب على الخليج العربي نتيجة الفرق بين المرتفع الجوي فوق شمال الجزيرة والمنخفض فوق إيران وباكستان.",
         "صيفاً يستمر أياماً ويثير الغبار على الظفرة والساحل الغربي، وشتاءً يعقب المنخفضات مصحوباً ببرودة وموج عالٍ.",
-        "تابع تحذيرات البحر عند اشتداد الشمال، فالموج قد يتجاوز مترين في عرض الخليج.",
+        "تابع تحذيرات البحر عند اشتداد الشمال، فالموج قد يتجاوز مترين في عرض الخليج العربي.",
         "يعرف البحارة شمال الصيف الطويل بـ«شمال الأربعين» لأنه قد يستمر أسابيع في يونيو.",
         "A northwesterly over the Arabian Gulf driven by high pressure over northern Arabia and low pressure over Iran and Pakistan.",
         "In summer it lasts days and raises dust over Al Dhafra and the west coast; in winter it follows lows with cooler air and high waves.",
@@ -368,11 +368,11 @@ RICH = {
         "رياح جنوبية شرقية رطبة تهب من بحر عُمان، وعندما يرفعها جبل الحجر تتكون سحب منخفضة ورذاذ.",
         "تؤثر في الساحل الشرقي خورفكان والفجيرة، وقد تنقل الرطوبة صيفاً إلى دبي والشارقة فترتفع الحرارة المحسوسة.",
         "الكوس يحمل الرطوبة؛ في الصيف يعني ليالي ثقيلة وضباباً محتملاً على الساحل الغربي فجراً.",
-        "عرف بحارة الخليج الكوس ضمن رياحهم الموسمية، واعتمدوا على قراءته في تخطيط رحلاتهم البحرية.",
+        "عرف بحارة الخليج العربي الكوس ضمن رياحهم الموسمية، واعتمدوا على قراءته في تخطيط رحلاتهم البحرية.",
         "A humid southeasterly from the Gulf of Oman; lifted by the Hajar, it forms low cloud and drizzle.",
         "Affects Khor Fakkan and Fujairah on the east coast, and in summer can carry humidity to Dubai and Sharjah, raising the heat index.",
         "Al-Kous brings moisture: in summer that means heavy nights and possible dawn fog on the west coast.",
-        "Gulf sailors knew Al-Kous among their seasonal winds and read it when planning voyages."),
+        "Arabian Gulf sailors knew Al-Kous among their seasonal winds and read it when planning voyages."),
     "HABOOB": (
         "تندفع رياح هابطة باردة من عاصفة رعدية وتنتشر على الأرض، فترفع جداراً كثيفاً من الغبار قد يرتفع كيلومتراً أو أكثر.",
         "يحدث أحياناً في الصيف والربيع على المناطق الداخلية بعد العواصف الرعدية فوق الحجر أو عُمان.",

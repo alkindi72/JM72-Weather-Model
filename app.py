@@ -30,6 +30,8 @@ import learner
 import culture
 import dashboard_ai
 import terrain_ai
+import lab_physics
+import lab_views
 import calibrate
 import home_views
 import streamlit.components.v1 as components
@@ -785,6 +787,7 @@ def compute_probs(hourly, api_times, name, coords, dt):
     rh = 50.0
     wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = 0.0
     cape = moisture = lapse = 0.0
+    t500 = -10.0
     why = {}
     try:
         i = int(np.argmin([abs((t - dt).total_seconds()) for t in api_times]))
@@ -804,47 +807,22 @@ def compute_probs(hourly, api_times, name, coords, dt):
         cape = g("cape", 0.0)
         rh850, rh700, rh500 = g("relative_humidity_850hPa", 50.0), g("relative_humidity_700hPa", 50.0), g("relative_humidity_500hPa", 50.0)
         t850, t500 = g("temperature_850hPa", 20.0), g("temperature_500hPa", -10.0)
-        precip_prob = g("precipitation_probability", 0.0)
         moisture = rh850 * 0.45 + rh700 * 0.35 + rh500 * 0.20
         lapse = t850 - t500
-        v = {
-            "t2": temp, "td2": g("dew_point_2m"), "rh2": rh, "ws10": wind, "wd10": wind_dir, "gust": gust,
-            "cape": cape, "cin": g("convective_inhibition"), "li": g("lifted_index"), "pbl": g("boundary_layer_height"),
-            "tcwv": g("total_column_integrated_water_vapour"),
-            "rh925": g("relative_humidity_925hPa", rh), "rh850": rh850, "rh700": rh700, "rh500": rh500,
-            "ws925": g("windspeed_925hPa", wind * 1.5), "wd925": g("winddirection_925hPa", wind_dir),
-            "ws850": g("windspeed_850hPa", wind * 1.6), "wd850": g("winddirection_850hPa", wind_dir),
-            "ws700": g("windspeed_700hPa", wind * 1.8), "wd700": g("winddirection_700hPa", wind_dir),
-            "cloud_low": g("cloudcover_low", 0.0), "cloud_mid": g("cloudcover_mid", 0.0),
-            "vis": g("visibility"), "soil": g("soil_moisture_0_to_1cm"), "precip_prob": precip_prob,
-        }
-        if v["cin"] is None:
-            v["cin"] = 0.0
-        global _TERRAIN_RUN
+        global _TERRAIN_RUN, _CAL_RUN
         if _TERRAIN_RUN is None:
             _TERRAIN_RUN = terrain_profiles()[0]
-        fp = _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
-        res = terrain_ai.evaluate(fp, v, dt.hour, dt.month)
-        storm, fog, alkous, shamal = res["storm"], res["fog"], res["kous"], res["shamal"]
-        why = res["why"]
-        drizzle = terrain_ai.rain_prob(storm, precip_prob, res["kous_drizzle"], coords["lat"], coords["lon"])
-        # Phase 2: map each physical index to an observed frequency (learned at the airports)
-        global _CAL_RUN
         if _CAL_RUN == "unset":
             _CAL_RUN = load_calibration()
-        if _CAL_RUN:
-            cls = terrain_ai.station_class(fp)
-            storm = calibrate.apply(_CAL_RUN, "storm", storm, cls)
-            drizzle = calibrate.apply(_CAL_RUN, "rain", drizzle, cls)
-            fog = calibrate.apply(_CAL_RUN, "fog", fog, cls)
-            alkous = calibrate.apply(_CAL_RUN, "kous", alkous, cls)
-            shamal = calibrate.apply(_CAL_RUN, "dust", shamal, cls)
+        fp = _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
+        res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN)
+        storm, fog, alkous, shamal, drizzle, why = res["storm"], res["fog"], res["kous"], res["dust"], res["rain"], res["why"]
     except Exception:
         pass
     return {
         "storm": storm, "fog": fog, "alkous": alkous, "drizzle": drizzle, "shamal": shamal,
         "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir,
-        "cape": cape, "moisture": moisture, "lapse": lapse, "why": why,
+        "cape": cape, "moisture": moisture, "lapse": lapse, "why": why, "t500": t500,
     }
 
 # ---------------------------------------------------------------------------
@@ -1137,6 +1115,7 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "Dust Spread": round(max(p["shamal"] for p in probs) - min(p["shamal"] for p in probs)),
                     "Temp Spread": round(max(p["temp"] for p in probs) - min(p["temp"] for p in probs), 1),
                     "CAPE": round(avg("cape")), "Moisture": round(avg("moisture")), "Lapse": round(avg("lapse"), 1),
+                    "T500": round(avg("t500"), 1),
                     "Why Storm": _why("storm", "storm"), "Why Fog": _why("fog", "fog"),
                     "Why Kous": _why("kous", "alkous"), "Why Dust": _why("shamal", "shamal"),
                 })
@@ -4999,169 +4978,256 @@ show(0);requestAnimationFrame(tick);
 
     # ---------------- animated science lab ----------------
     with c_lab:
-        def _max(col: str) -> Optional[float]:
-            if df.empty or col not in df:
-                return None
-            w = df[(df["TS"] >= _now_ts) & (df["TS"] <= _now_ts + pd.Timedelta(hours=24))]
-            return float(w[col].max()) if not w.empty else None
-
+        _ar_l = lang == "ar"
+        st.markdown(f"""<div dir='{_dir}' style='border-radius:26px;padding:22px 26px;margin-bottom:14px;color:#fff;
+background:radial-gradient(circle at 15% 20%,rgba(56,189,248,.45),transparent 45%),radial-gradient(circle at 85% 80%,rgba(168,85,247,.45),transparent 45%),linear-gradient(135deg,#020617,#0f172a 60%,#1e1b4b);
+box-shadow:0 18px 40px rgba(2,6,23,.35);text-align:{_align}'>
+<div style='font-size:26px;font-weight:900'>🧪 {tr('مختبر الطقس الذكي', 'Smart weather lab')}</div>
+<div style='opacity:.85;margin:4px 0 14px;font-size:15.5px'>{tr('كل تجربة هنا نموذج فيزيائي حقيقي، لا رسماً ثابتاً: اضبط الغلاف الجوي بنفسك أو حمّل أجواء اليوم الفعلية من أي مدينة، توقّع النتيجة، شغّل النموذج، ثم دع المعلّم الذكي يحلل تجربتك.', 'Every experiment here is a real physical model, not a canned drawing: set the atmosphere yourself or load today’s actual conditions for any city, predict the outcome, run the model, then let the AI tutor analyse your experiment.')}</div>
+<div style='display:flex;gap:10px;flex-wrap:wrap'>{''.join(f"<span style='background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:6px 14px;font-weight:800;font-size:13.5px'>{s_}</span>" for s_ in [tr('① اضبط أو حمّل أجواء اليوم', '① Set or load today'), tr('② سجّل توقعك', '② Predict'), tr('③ شغّل النموذج الفيزيائي', '③ Run the physics'), tr('④ حلّل مع المعلّم الذكي', '④ Analyse with the AI tutor')])}</div></div>""",
+                    unsafe_allow_html=True)
         sims = {
-            "breeze": tr("🌊 نسيم البحر ونسيم البر", "🌊 Sea & land breeze"),
-            "fog": tr("🌫️ كيف يتكوّن الضباب الإشعاعي", "🌫️ How radiation fog forms"),
-            "storm": tr("⛈️ دورة حياة العاصفة الرعدية", "⛈️ Life cycle of a thunderstorm"),
-            "dust": tr("🌪️ الرياح وإثارة الغبار", "🌪️ Wind and lifting dust"),
+            "fog": tr("🌫️ ضباب الليل", "🌫️ Night fog"),
+            "storm": tr("⛈️ ولادة عاصفة رعدية", "⛈️ Birth of a thunderstorm"),
+            "breeze": tr("🌊 جبهة نسيم البحر", "🌊 Sea-breeze front"),
+            "dust": tr("🌪️ الرياح والغبار", "🌪️ Wind and dust"),
         }
         sim = st.radio(tr("اختر التجربة", "Choose an experiment"), list(sims), format_func=lambda k: sims[k],
-                       horizontal=True, key="lab_sim")
-        live_lab = {
-            "breeze": None,
-            "fog": _max("Fog Probability"),
-            "storm": _max("Storm Probability"),
-            "dust": _max("Shamal Index"),
+                       horizontal=True, key="lab_sim", label_visibility="collapsed")
+        K = lambda p_: f"lab_{sim}_{p_}"
+        DEFAULTS = {
+            "fog": {"t": 24.0, "td": 18.0, "wind": 5, "cloud": 10, "wet": False},
+            "storm": {"t": 36.0, "td": 20.0, "t500": -9.0, "rh": 55, "mtn": True},
+            "breeze": {"land": 42.0, "sea": 32.0, "syn": 5},
+            "dust": {"wind": 40, "soil": 0.3, "surf": "dunes"},
         }[sim]
-        L = {
-            "day": tr("نهار", "Day"), "night": tr("ليل", "Night"), "sea": tr("البحر", "Sea"), "land": tr("اليابسة", "Land"),
-            "warm": tr("دافئ – يصعد", "Warm – rises"), "cool": tr("بارد – يهبط", "Cool – sinks"),
-            "t": tr("درجة الحرارة", "Temperature"), "td": tr("نقطة الندى", "Dew point"), "hour": tr("الساعة", "Hour"),
-            "s1": tr("1) النمو: تيار صاعد", "1) Growing: updraft"), "s2": tr("2) النضج: مطر وبرق وهبات", "2) Mature: rain, lightning, gusts"),
-            "s3": tr("3) التلاشي: تيار هابط", "3) Dissipating: downdraft"),
-            "wind": tr("سرعة الرياح", "Wind speed"), "kmh": tr("كم/س", "km/h"), "play": tr("▶ تشغيل", "▶ Play"),
-        }
-        explain = {
-            "breeze": tr("نهاراً تسخن اليابسة أسرع من مياه الخليج، فيصعد هواؤها ويحلّ محله هواء البحر الأبرد: هذا نسيم البحر الذي يرفع الرطوبة على المدن الساحلية بعد الظهر. ليلاً ينعكس الدوران لأن اليابسة تبرد أسرع، فيهب نسيم البر الخفيف نحو البحر. بدّل بين النهار والليل لترى الدورة تنعكس.",
-                         "By day the land heats faster than the Gulf, its air rises and cooler sea air replaces it: the sea breeze that raises coastal humidity in the afternoon. At night the circulation reverses because land cools faster, giving a light land breeze. Toggle day/night to see it flip."),
-            "fog": tr("بعد الغروب تفقد الأرض حرارتها بالإشعاع في الليالي الصافية الهادئة، فتهبط حرارة الهواء الملاصق نحو نقطة الندى. عندما يلتقي المنحنيان يتكاثف بخار الماء إلى قطرات دقيقة معلّقة: إنه الضباب، ويبلغ ذروته قبيل الشروق ثم تبدّده الشمس.",
-                      "After sunset the ground loses heat by radiation on clear calm nights, so the air near it cools toward the dew point. When the two curves meet, vapour condenses into tiny suspended droplets: fog, peaking just before sunrise until the sun burns it off."),
-            "storm": tr("تبدأ العاصفة بتيار صاعد دافئ رطب يبني سحابة ركامية، ثم تنضج حين يتجمد أعلاها ويبدأ الهطول والبرق والرياح الهابطة، وأخيراً يسيطر التيار الهابط فيقطع إمداد الرطوبة وتتلاشى السحابة. في الإمارات تتكرر هذه الدورة فوق جبال الحجر في الظهيرة.",
-                        "A storm starts with a warm moist updraft building a cumulus tower, matures when its top freezes and rain, lightning and downdrafts begin, then the downdraft takes over, cuts off moisture and the cloud dies. In the UAE this cycle often plays out over the Hajar mountains in the afternoon."),
-            "dust": tr("الرمل لا يتحرك حتى تتجاوز الرياح عتبة معينة (نحو 20–25 كم/س للرمال الجافة). فوقها تقفز الحبيبات (التقافز) وتقذف الغبار الناعم إلى الأعلى حيث يبقى معلقاً ويخفض الرؤية. حرّك المؤشر وراقب كيف تتغير الرؤية.",
-                       "Sand stays put until the wind exceeds a threshold (about 20–25 km/h for dry sand). Above it, grains hop (saltation) and kick fine dust aloft where it stays suspended and cuts visibility. Move the slider and watch the visibility change."),
-        }[sim]
-        lab_html = {
-            "breeze": f"""
-<div class='ctl'><button id='bd' class='on'>☀️ {L['day']}</button><button id='bn'>🌙 {L['night']}</button></div>
-<svg viewBox='0 0 800 300' id='sv'>
- <defs><marker id='ar' viewBox='0 0 10 10' refX='5' refY='5' markerWidth='6' markerHeight='6' orient='auto'><path d='M0 0L10 5L0 10z' fill='#0f172a'/></marker></defs>
- <rect id='sky' width='800' height='300' fill='#bae6fd'/>
- <circle id='sun' cx='640' cy='55' r='28' fill='#fde047'/>
- <rect x='0' y='220' width='400' height='80' fill='#0284c7'/><rect x='400' y='215' width='400' height='85' fill='#d97706'/>
- <text x='200' y='265' text-anchor='middle' fill='#fff' font-size='20' font-weight='700'>{L['sea']}</text>
- <text x='600' y='265' text-anchor='middle' fill='#fff' font-size='20' font-weight='700'>{L['land']}</text>
- <path id='loop' d='M200 200 L600 200 L600 90 L200 90 Z' fill='none' stroke='#0f172a' stroke-dasharray='10 8' stroke-width='3' marker-end='url(#ar)'>
-  <animate attributeName='stroke-dashoffset' from='0' to='-180' dur='3s' repeatCount='indefinite'/></path>
- <text id='lw' x='610' y='150' font-size='15' fill='#b91c1c' font-weight='700'>{L['warm']}</text>
- <text id='ls' x='70' y='150' font-size='15' fill='#1d4ed8' font-weight='700'>{L['cool']}</text>
- <g id='parts'></g>
-</svg>
-<script>
-let day=true;const loop=document.getElementById('loop');
-function set(d){{day=d;document.getElementById('bd').className=d?'on':'';document.getElementById('bn').className=d?'':'on';
- document.getElementById('sky').setAttribute('fill',d?'#bae6fd':'#0f172a');
- document.getElementById('sun').setAttribute('fill',d?'#fde047':'#e2e8f0');
- loop.setAttribute('d',d?'M200 200 L600 200 L600 90 L200 90 Z':'M600 200 L200 200 L200 90 L600 90 Z');
- const lw=document.getElementById('lw'),ls=document.getElementById('ls');
- lw.setAttribute('x',d?610:70);ls.setAttribute('x',d?70:610);
- lw.setAttribute('fill',d?'#b91c1c':'#fca5a5');ls.setAttribute('fill',d?'#1d4ed8':'#93c5fd');}}
-document.getElementById('bd').onclick=()=>set(true);document.getElementById('bn').onclick=()=>set(false);
-</script>""",
-            "fog": f"""
-<div class='ctl'><button id='pl' class='on'>{L['play']}</button><span id='hr' class='pill'></span></div>
-<svg viewBox='0 0 800 300'>
- <rect width='800' height='300' fill='#0f172a'/>
- <g stroke='#334155'>{''.join(f"<line x1='{60 + i * 60}' y1='20' x2='{60 + i * 60}' y2='250'/>" for i in range(12))}</g>
- <polyline id='pt' fill='none' stroke='#f97316' stroke-width='4' points=''/>
- <polyline id='pd' fill='none' stroke='#38bdf8' stroke-width='4' stroke-dasharray='8 6' points=''/>
- <rect id='fogl' x='0' y='200' width='800' height='100' fill='#e2e8f0' opacity='0'/>
- <text x='20' y='30' fill='#f97316' font-size='15' font-weight='700'>— {L['t']}</text>
- <text x='20' y='52' fill='#38bdf8' font-size='15' font-weight='700'>-- {L['td']}</text>
- <text id='fgt' x='400' y='160' fill='#fff' text-anchor='middle' font-size='26' font-weight='900' opacity='0'>🌫️ {tr('ضباب!', 'Fog!')}</text>
-</svg>
-<script>
-const hours=[18,19,20,21,22,23,0,1,2,3,4,5,6,7,8];
-const T=[27,25,23.5,22,21,20.2,19.5,18.8,18.3,17.9,17.6,17.4,17.4,19,22];
-const D=[16,16.3,16.6,16.9,17.1,17.3,17.4,17.5,17.5,17.5,17.5,17.4,17.4,17.2,16.8];
-const X=i=>40+i*52, Y=v=>270-(v-14)*15; let k=0, tm=null;
-function draw(){{const pt=[],pd=[];for(let i=0;i<=k;i++){{pt.push(X(i)+','+Y(T[i]));pd.push(X(i)+','+Y(D[i]));}}
- document.getElementById('pt').setAttribute('points',pt.join(' '));document.getElementById('pd').setAttribute('points',pd.join(' '));
- const gap=T[k]-D[k];const f=Math.max(0,Math.min(.85,(1.2-gap)/1.2));
- document.getElementById('fogl').setAttribute('opacity',f);document.getElementById('fgt').setAttribute('opacity',f>0.5?1:0);
- document.getElementById('hr').textContent='{L['hour']} '+String(hours[k]).padStart(2,'0')+':00 · Δ '+gap.toFixed(1)+'°';}}
-function play(){{clearInterval(tm);k=0;draw();tm=setInterval(()=>{{if(k<hours.length-1){{k++;draw();}}else clearInterval(tm);}},650);}}
-document.getElementById('pl').onclick=play;play();
-</script>""",
-            "storm": f"""
-<div class='ctl'><span id='stg' class='pill'></span></div>
-<svg viewBox='0 0 800 300'>
- <rect width='800' height='300' fill='#cbd5e1'/><rect y='255' width='800' height='45' fill='#92400e'/>
- <path d='M120 255 L260 120 L400 255Z M330 255 L470 150 L610 255Z' fill='#78716c' opacity='.7'/>
- <g id='cloud'><ellipse cx='400' cy='170' rx='90' ry='50' fill='#f8fafc'/><ellipse cx='400' cy='120' rx='60' ry='55' fill='#f1f5f9'/>
-  <rect id='anv' x='280' y='40' width='240' height='30' rx='15' fill='#e2e8f0' opacity='0'/></g>
- <g id='up' stroke='#dc2626' stroke-width='5' marker-end='url(#a1)'><line x1='400' y1='250' x2='400' y2='120'/></g>
- <g id='dn' stroke='#2563eb' stroke-width='5' opacity='0' marker-end='url(#a2)'><line x1='460' y1='130' x2='460' y2='245'/><line x1='340' y1='130' x2='340' y2='245'/></g>
- <polyline id='bolt' points='420,190 400,225 418,225 395,262' fill='none' stroke='#facc15' stroke-width='5' opacity='0'/>
- <g id='rain' opacity='0'>{''.join(f"<line x1='{330 + i * 14}' y1='215' x2='{322 + i * 14}' y2='250' stroke='#1d4ed8' stroke-width='2'><animate attributeName='y1' values='215;235;215' dur='{0.5 + (i % 3) * 0.15:.2f}s' repeatCount='indefinite'/></line>" for i in range(11))}</g>
- <defs><marker id='a1' viewBox='0 0 10 10' refX='5' refY='5' markerWidth='5' markerHeight='5' orient='auto'><path d='M0 0L10 5L0 10z' fill='#dc2626'/></marker>
- <marker id='a2' viewBox='0 0 10 10' refX='5' refY='5' markerWidth='5' markerHeight='5' orient='auto'><path d='M0 0L10 5L0 10z' fill='#2563eb'/></marker></defs>
-</svg>
-<script>
-const S=['{L['s1']}','{L['s2']}','{L['s3']}'];let s=0;const c=document.getElementById('cloud');
-function step(){{document.getElementById('stg').textContent=S[s];
- c.style.transition='transform 1.2s, opacity 1.2s';c.style.transformOrigin='400px 255px';
- c.style.transform=s===0?'scale(.7)':s===1?'scale(1.15)':'scale(1.05)';c.style.opacity=s===2?.55:1;
- document.getElementById('anv').setAttribute('opacity',s>=1?1:0);
- document.getElementById('up').setAttribute('opacity',s===2?0.15:1);
- document.getElementById('dn').setAttribute('opacity',s===0?0:1);
- document.getElementById('rain').setAttribute('opacity',s===1?1:s===2?.4:0);
- s=(s+1)%3;}}
-step();setInterval(step,2600);
-setInterval(()=>{{const b=document.getElementById('bolt');if(document.getElementById('stg').textContent===S[1]){{b.setAttribute('opacity',1);setTimeout(()=>b.setAttribute('opacity',0),140);}}}},900);
-</script>""",
-            "dust": f"""
-<div class='ctl'><label>{L['wind']}: <b id='wv'>15</b> {L['kmh']}</label><input id='ws' type='range' min='0' max='60' value='15'/><span id='vis' class='pill'></span></div>
-<canvas id='cv' width='800' height='280'></canvas>
-<script>
-const cv=document.getElementById('cv'),x=cv.getContext('2d');let w=15;const P=[];
-for(let i=0;i<260;i++)P.push({{x:Math.random()*800,y:250+Math.random()*25,vy:0,a:0}});
-document.getElementById('ws').oninput=e=>{{w=+e.target.value;document.getElementById('wv').textContent=w;}};
-function frame(){{const exc=Math.max(0,w-22);
- const vis=exc<=0?10:Math.max(0.2,10*Math.exp(-exc/9));
- document.getElementById('vis').textContent='{tr('الرؤية', 'Visibility')} ≈ '+(vis>=10?'10+':vis.toFixed(1))+' {tr('كم', 'km')}';
- const g=x.createLinearGradient(0,0,0,280);const hz=Math.min(.85,exc/40);
- g.addColorStop(0,`rgba(${{125+hz*100|0}},${{190-hz*40|0}},${{235-hz*120|0}},1)`);g.addColorStop(1,`rgba(${{230}},${{200-hz*20|0}},${{150-hz*40|0}},1)`);
- x.fillStyle=g;x.fillRect(0,0,800,280);x.fillStyle='#d97706';x.fillRect(0,255,800,25);
- for(const p of P){{if(exc>0&&p.y>=248&&Math.random()<exc/400){{p.vy=-(1+Math.random()*exc/6);}}
-  p.x+= (w/12)*(p.y<250?1.6:0.15)*(1+Math.random()*.3); p.y+=p.vy; p.vy+= p.y<120?0.01:0.05;
-  if(p.y>255){{p.y=250+Math.random()*25;p.vy=0;}} if(p.x>800)p.x=0;
-  x.fillStyle=p.y<250?'rgba(180,83,9,.75)':'rgba(146,64,14,.9)';x.beginPath();x.arc(p.x,p.y,p.y<250?1.6:2.2,0,6.3);x.fill();}}
- x.fillStyle=`rgba(217,180,120,${{hz*.7}})`;x.fillRect(0,0,800,255);
- requestAnimationFrame(frame);}}
-frame();
-</script>""",
-        }[sim]
-        components.html(f"""<!doctype html><html><head><meta charset='utf-8'><style>
-@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;900&display=swap');
-body{{margin:0;font-family:'Tajawal',system-ui,sans-serif;direction:{_dir}}}
-.box{{border-radius:20px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 12px 30px rgba(15,23,42,.12);background:#fff}}
-svg,canvas{{display:block;width:100%;height:auto}}
-.ctl{{display:flex;gap:10px;align-items:center;padding:10px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;flex-wrap:wrap}}
-button{{font-family:inherit;font-weight:800;border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:6px 16px;cursor:pointer;transition:.2s}}
-button.on{{background:#0f172a;color:#fff;border-color:#0f172a}}
-.pill{{background:#eef2ff;color:#3730a3;font-weight:800;border-radius:999px;padding:5px 14px}}
-input[type=range]{{width:220px;accent-color:#b45309}}
-</style></head><body><div class='box'>{lab_html}</div></body></html>""", height=390)
-        now_line = ""
-        if live_lab is not None:
-            now_line = {
-                "fog": tr(f"🛰️ الآن في الإمارات: أعلى احتمال ضباب خلال 24 ساعة <b>{live_lab:.0f}٪</b>.",
-                          f"🛰️ Now in the UAE: highest fog chance in 24 h is <b>{live_lab:.0f}%</b>."),
-                "storm": tr(f"🛰️ الآن في الإمارات: أعلى احتمال عواصف رعدية خلال 24 ساعة <b>{live_lab:.0f}٪</b>.",
-                            f"🛰️ Now in the UAE: highest thunderstorm chance in 24 h is <b>{live_lab:.0f}%</b>."),
-                "dust": tr(f"🛰️ الآن في الإمارات: أعلى مؤشر لإثارة الغبار (الشمال) خلال 24 ساعة <b>{live_lab:.0f}</b> من 100.",
-                           f"🛰️ Now in the UAE: highest dust-raising (shamal) index in 24 h is <b>{live_lab:.0f}</b>/100."),
-            }.get(sim, "")
-        st.markdown(f"<div dir='{_dir}' style='text-align:{_align};line-height:1.9;background:#f0f9ff;color:#0f172a;border:1px solid #bae6fd;border-radius:18px;padding:14px 18px;font-size:16.5px'>{explain}"
-                    + (f"<div style='margin-top:8px'>{now_line}</div>" if now_line else "") + "</div>",
-                    unsafe_allow_html=True)
+        for k_, v_ in DEFAULTS.items():
+            st.session_state.setdefault(K(k_), v_)
+
+        # ---- today's real atmosphere ----
+        GULF_SST = [22, 21, 23, 26, 30, 32, 33, 34, 33, 31, 27, 24]
+        fut = df[(df["TS"] >= _now_ts) & (df["TS"] <= _now_ts + pd.Timedelta(hours=36))] if not df.empty else df
+        score_col = {"fog": "Fog Probability", "storm": "Storm Probability", "dust": "Shamal Index"}.get(sim)
+        stations_l = sorted(df["Station"].unique()) if not df.empty else []
+        default_stn = "Abu Dhabi" if "Abu Dhabi" in stations_l else (stations_l[0] if stations_l else None)
+        if score_col and not fut.empty and score_col in fut:
+            default_stn = str(fut.loc[fut[score_col].idxmax(), "Station"])
+        if sim == "breeze" and "Abu Dhabi" in stations_l:
+            default_stn = "Abu Dhabi"
+        src1, src2 = st.columns([3, 2])
+        with src1:
+            stn = st.selectbox(tr("📍 المدينة أو المحطة", "📍 City or station"), stations_l or ["—"],
+                               index=(stations_l.index(default_stn) if default_stn in stations_l else 0),
+                               format_func=lambda s_: station_label(s_) if s_ != "—" else s_, key=K("stn"))
+        with src2:
+            st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+            load_now = st.button(tr("📡 حمّل أجواء اليوم الحقيقية", "📡 Load today's real atmosphere"), key=K("load"),
+                                 use_container_width=True, disabled=fut.empty)
+        if load_now and not fut.empty:
+            d_ = fut[fut["Station"] == stn].sort_values("TS")
+            if not d_.empty:
+                td_of = lambda r_: float(lab_physics.dewpoint(float(r_["Temperature"]), float(r_["Humidity"])))
+                if sim == "fog":
+                    eve = d_[d_["TS"].dt.hour == 18]
+                    r_ = (eve.iloc[0] if not eve.empty else d_.iloc[0])
+                    night = d_[(d_["TS"] >= r_["TS"]) & (d_["TS"] <= r_["TS"] + pd.Timedelta(hours=12))]
+                    st.session_state[K("t")] = round(float(r_["Temperature"]), 1)
+                    st.session_state[K("td")] = round(min(td_of(r_), float(r_["Temperature"])), 1)
+                    st.session_state[K("wind")] = int(round(float(night["Wind"].mean()))) if not night.empty else 5
+                elif sim == "storm":
+                    day_ = d_[d_["TS"].dt.hour.between(12, 16)]
+                    r_ = day_.loc[day_["Temperature"].idxmax()] if not day_.empty else d_.iloc[0]
+                    st.session_state[K("t")] = round(float(r_["Temperature"]), 1)
+                    st.session_state[K("td")] = round(min(td_of(r_), float(r_["Temperature"])), 1)
+                    t5_ = r_.get("T500")
+                    t5_ = float(t5_) if t5_ is not None and t5_ == t5_ else float(r_["Temperature"]) - 14 - float(r_.get("Lapse", 30) or 30)
+                    st.session_state[K("t500")] = t5_
+                    st.session_state[K("rh")] = int(max(10, min(95, float(r_.get("Moisture", 50) or 50))))
+                    st.session_state[K("mtn")] = STATIONS.get(stn, {}).get("type") == "Mountains"
+                elif sim == "breeze":
+                    st.session_state[K("land")] = round(float(d_["Temperature"].max()), 1)
+                    st.session_state[K("sea")] = float(GULF_SST[_now_ts.month - 1])
+                    mid = d_[d_["TS"].dt.hour == 12]
+                    r_ = mid.iloc[0] if not mid.empty else d_.iloc[0]
+                    off = float(r_["Wind"]) * math.cos(math.radians(float(r_["Wind Dir"]) - 135))
+                    st.session_state[K("syn")] = int(max(-10, min(30, round(off))))
+                else:
+                    st.session_state[K("wind")] = int(max(0, min(80, round(float(d_["Wind"].max())))))
+                    st.session_state[K("soil")] = 0.3 if _now_ts.month in (5, 6, 7, 8, 9, 10) else 1.0
+                    typ = STATIONS.get(stn, {}).get("type", "")
+                    st.session_state[K("surf")] = "dunes" if typ == "Desert" else ("gravel" if typ in ("Inland", "Mountains") else "sabkha")
+                RANGES = {"fog": {"t": (8, 38), "td": (0, 30), "wind": (0, 40)},
+                          "storm": {"t": (15, 48), "td": (-5, 30), "t500": (-25, 0), "rh": (5, 95)},
+                          "breeze": {"land": (15, 50), "sea": (18, 36), "syn": (-10, 30)},
+                          "dust": {"wind": (0, 90), "soil": (0, 8)}}[sim]
+                for k_, (lo_, hi_) in RANGES.items():     # a slider refuses a value outside its range
+                    v_ = st.session_state.get(K(k_))
+                    if isinstance(v_, (int, float)) and not isinstance(v_, bool):
+                        v_ = min(hi_, max(lo_, v_))
+                        st.session_state[K(k_)] = int(round(v_)) if isinstance(DEFAULTS[k_], int) else round(v_ * 2) / 2 if k_ != "soil" else round(v_, 1)
+                st.session_state[K("src")] = stn
+                st.rerun()
+        if st.session_state.get(K("src")):
+            st.caption(tr(f"📡 القيم الحالية محمّلة من توقعات اليوم في {station_label(st.session_state[K('src')])}، ويمكنك تعديلها.",
+                          f"📡 Values loaded from today's forecast for {station_label(st.session_state[K('src')])}; feel free to change them."))
+
+        # ---- controls ----
+        cc = st.columns(4)
+        if sim == "fog":
+            p_t = cc[0].slider(tr("🌡️ حرارة المساء °م", "🌡️ Evening temp °C"), 8.0, 38.0, step=0.5, key=K("t"))
+            p_td = cc[1].slider(tr("💧 نقطة الندى °م", "💧 Dew point °C"), 0.0, 30.0, step=0.5, key=K("td"))
+            p_w = cc[2].slider(tr("🍃 الرياح كم/س", "🍃 Wind km/h"), 0, 40, key=K("wind"))
+            p_c = cc[3].slider(tr("☁️ الغيوم ٪", "☁️ Cloud %"), 0, 100, key=K("cloud"))
+            p_wet = st.toggle(tr("🌧️ تربة رطبة بعد مطر", "🌧️ Wet ground after rain"), key=K("wet"))
+            params = {"t_eve": p_t, "td": min(p_td, p_t), "wind": p_w, "cloud": p_c, "wet": p_wet}
+            res = lab_physics.fog_night(p_t, min(p_td, p_t), p_w, p_c, p_wet)
+            data = {**res, "cloud": p_c, "wind": p_w}
+        elif sim == "storm":
+            p_t = cc[0].slider(tr("🌡️ حرارة السطح °م", "🌡️ Surface temp °C"), 15.0, 48.0, step=0.5, key=K("t"))
+            p_td = cc[1].slider(tr("💧 نقطة الندى °م", "💧 Dew point °C"), -5.0, 30.0, step=0.5, key=K("td"))
+            p_500 = cc[2].slider(tr("🧊 حرارة 5.6 كم (500 هـ.ب) °م", "🧊 Temp at 5.6 km (500 hPa) °C"), -25.0, 0.0, step=0.5, key=K("t500"))
+            p_rh = cc[3].slider(tr("🌫️ رطوبة الطبقات الوسطى ٪", "🌫️ Mid-level humidity %"), 5, 95, key=K("rh"))
+            p_m = st.toggle(tr("⛰️ فوق جبال الحجر (رفع تضاريسي)", "⛰️ Over the Hajar mountains (orographic lift)"), key=K("mtn"))
+            params = {"t_sfc": p_t, "td": min(p_td, p_t), "t500": p_500, "rh_mid": p_rh, "mountain": p_m}
+            res = lab_physics.storm_parcel(p_t, min(p_td, p_t), p_500, p_rh, p_m)
+            data = res
+        elif sim == "breeze":
+            p_l = cc[0].slider(tr("🏜️ حرارة اليابسة ظهراً °م", "🏜️ Midday land temp °C"), 15.0, 50.0, step=0.5, key=K("land"))
+            p_s = cc[1].slider(tr("🌊 حرارة سطح البحر °م", "🌊 Sea surface temp °C"), 18.0, 36.0, step=0.5, key=K("sea"))
+            p_y = cc[2].slider(tr("🧭 رياح عامة نحو البحر كم/س", "🧭 Offshore background wind km/h"), -10, 30, key=K("syn"),
+                               help=tr("موجب: رياح من اليابسة نحو البحر تعاكس النسيم. سالب: رياح من البحر تساعده.",
+                                       "Positive: land-to-sea wind opposing the breeze. Negative: sea-to-land wind helping it."))
+            params = {"t_land": p_l, "t_sea": p_s, "synoptic": p_y}
+            res = lab_physics.sea_breeze(p_l, p_s, p_y)
+            data = {**res, "synoptic": p_y, "places": [[d_, a_ if _ar_l else e_] for d_, a_, e_ in lab_physics.BREEZE_PLACES]}
+        else:
+            p_w = cc[0].slider(tr("🍃 سرعة الرياح كم/س", "🍃 Wind speed km/h"), 0, 90, key=K("wind"))
+            p_s = cc[1].slider(tr("💧 رطوبة التربة ٪", "💧 Soil moisture %"), 0.0, 8.0, step=0.1, key=K("soil"))
+            surf_lbl = {"dunes": tr("🏜️ كثبان رملية", "🏜️ Sand dunes"), "gravel": tr("🪨 سهل حصوي", "🪨 Gravel plain"),
+                        "sabkha": tr("🧂 سبخة", "🧂 Sabkha")}
+            p_f = cc[2].selectbox(tr("السطح", "Surface"), list(surf_lbl), format_func=lambda k_: surf_lbl[k_], key=K("surf"))
+            params = {"wind": p_w, "soil_moisture": p_s, "surface": p_f}
+            res = lab_physics.dust_lift(p_w, p_s, p_f)
+            data = {**res, "wind": p_w}
+
+        # ---- predict, then run ----
+        verdict_keys = list(lab_physics.VERDICTS[sim])
+        q_lbl = {"fog": tr("🔮 توقّعك: ماذا سيحدث هذه الليلة؟", "🔮 Your prediction: what will tonight bring?"),
+                 "storm": tr("🔮 توقّعك: ماذا سيبني الهواء الصاعد؟", "🔮 Your prediction: what will the rising air build?"),
+                 "breeze": tr("🔮 توقّعك: إلى أين سيصل نسيم البحر؟", "🔮 Your prediction: how far will the sea breeze get?"),
+                 "dust": tr("🔮 توقّعك: ماذا سيحدث للرمال؟", "🔮 Your prediction: what will the sand do?")}[sim]
+        pred = st.radio(q_lbl, verdict_keys, index=None, horizontal=True, key=K("pred"),
+                        format_func=lambda k_: lab_physics.verdict_label(sim, k_, lang))
+        sig = json.dumps(params, sort_keys=True, default=str)
+        if st.button(tr("▶ شغّل التجربة", "▶ Run experiment"), key=K("run"), type="primary", use_container_width=True):
+            st.session_state[K("ran")] = sig
+            if pred is not None:
+                sc_ = st.session_state.setdefault("lab_score", {"ok": 0, "n": 0})
+                sc_["n"] += 1
+                sc_["ok"] += int(pred == res["verdict"])
+                st.session_state[K("judged")] = (pred, res["verdict"])
+            else:
+                st.session_state.pop(K("judged"), None)
+        ran = st.session_state.get(K("ran")) == sig
+        components.html(lab_views.scene_html(sim, data, ran, lang), height=490)
+
+        if ran:
+            v_lbl = lab_physics.verdict_label(sim, res["verdict"], lang)
+            judged = st.session_state.get(K("judged"))
+            fb = ""
+            if judged:
+                good = judged[0] == judged[1]
+                fb = (f"<div style='margin-top:6px;font-weight:800;color:{'#15803d' if good else '#b45309'}'>"
+                      + (tr("✅ توقّعك صحيح!", "✅ You predicted it!") if good else
+                         tr(f"🤔 توقّعت «{lab_physics.verdict_label(sim, judged[0], lang)}»، وهذه فرصة لفهم السبب.",
+                            f"🤔 You predicted “{lab_physics.verdict_label(sim, judged[0], lang)}”: a chance to see why."))
+                      + "</div>")
+            sc_ = st.session_state.get("lab_score")
+            badge = (f"<span style='float:{'left' if _ar_l else 'right'};background:#eef2ff;color:#3730a3;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:800'>"
+                     f"🏅 {tr('توقعاتك الصحيحة', 'Correct predictions')}: {sc_['ok']}/{sc_['n']}</span>") if sc_ and sc_["n"] else ""
+            if sim == "fog":
+                stats = [(tr("بداية الضباب", "Fog onset"), f"{res['onset']:02d}:00" if res["onset"] is not None else "—"),
+                         (tr("أدنى رؤية", "Lowest visibility"), f"{res['min_vis']:.2f} {tr('كم', 'km')}"),
+                         (tr("انقشاع", "Clears"), f"{res['clear']:02d}:00" if res["clear"] else "—"),
+                         (tr("أدنى حرارة", "Lowest temp"), f"{min(res['t']):.1f}°")]
+            elif sim == "storm":
+                stats = [(tr("قاعدة السحابة", "Cloud base"), f"{res['lcl_m']:,} {tr('م', 'm')}"),
+                         (tr("مؤشر الرفع LI", "Lifted index"), f"{res['li']}"),
+                         (tr("طاقة CAPE", "CAPE"), f"{res['cape']:,} J/kg"),
+                         (tr("قمة السحابة", "Cloud top"), f"{res['top_km']} {tr('كم', 'km')}")]
+            elif sim == "breeze":
+                stats = [(tr("الفرق الحراري", "Land–sea contrast"), f"{res['contrast']}°"),
+                         (tr("مدى التوغل", "Reach inland"), f"{res['reach_km']:.0f} {tr('كم', 'km')}"),
+                         (tr("أقصى سرعة للجبهة", "Peak front speed"), f"{max(res['speed']):.1f} {tr('كم/س', 'km/h')}"),
+                         (tr("سحب التقاء", "Convergence cloud"), tr("نعم", "Yes") if res["convergence"] else tr("لا", "No"))]
+            else:
+                stats = [(tr("عتبة التحريك", "Lift threshold"), f"{res['threshold_kmh']} {tr('كم/س', 'km/h')}"),
+                         (tr("سرعة الاحتكاك", "Friction velocity"), f"{res['ustar']:.2f} m/s"),
+                         (tr("أثر رطوبة التربة", "Soil-moisture factor"), f"×{res['moist_factor']}"),
+                         (tr("الرؤية", "Visibility"), f"{res['vis']:.2f} {tr('كم', 'km')}")]
+            cards = "".join(f"<div style='background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:10px 12px;box-shadow:0 6px 16px rgba(15,23,42,.05)'>"
+                            f"<div style='font-size:12.5px;color:#64748b;font-weight:700'>{a_}</div><div style='font-size:21px;font-weight:900;color:#0f172a'><bdi>{b_}</bdi></div></div>"
+                            for a_, b_ in stats)
+            st.markdown(f"<div dir='{_dir}' style='text-align:{_align};background:linear-gradient(135deg,#f0f9ff,#faf5ff);border:1px solid #c7d2fe;border-radius:20px;padding:16px 18px;margin-top:6px'>"
+                        f"{badge}<div style='font-size:13px;color:#6366f1;font-weight:800'>{tr('نتيجة النموذج', 'Model result')}</div>"
+                        f"<div style='font-size:24px;font-weight:900;color:#1e1b4b'>{v_lbl}</div>{fb}"
+                        f"<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0'>{cards}</div>"
+                        f"<div style='line-height:1.9;font-size:16px;color:#0f172a'>{lab_physics.explain(sim, {**params, 'cloud': params.get('cloud', 0), 'rh_mid': params.get('rh_mid', 50)}, res, lang)}</div></div>",
+                        unsafe_allow_html=True)
+
+            # ---- what the real 71wm engine says for the chosen place ----
+            real_line = ""
+            if not fut.empty and stn in set(fut["Station"]):
+                d_ = fut[fut["Station"] == stn]
+                if sim == "fog":
+                    real_line = tr(f"أعلى احتمال ضباب يتوقعه محرك 71wm في {station_label(stn)} خلال 36 ساعة: <b>{d_['Fog Probability'].max():.0f}٪</b>.",
+                                   f"The 71wm engine's highest fog chance for {station_label(stn)} in 36 h: <b>{d_['Fog Probability'].max():.0f}%</b>.")
+                elif sim == "storm":
+                    real_line = tr(f"أعلى احتمال عواصف رعدية يتوقعه محرك 71wm في {station_label(stn)}: <b>{d_['Storm Probability'].max():.0f}٪</b>، وأعلى CAPE في النماذج <b>{d_['CAPE'].max():,.0f}</b> جول/كغ.",
+                                   f"The 71wm engine's highest thunderstorm chance for {station_label(stn)}: <b>{d_['Storm Probability'].max():.0f}%</b>; highest model CAPE <b>{d_['CAPE'].max():,.0f}</b> J/kg.")
+                elif sim == "dust":
+                    real_line = tr(f"أعلى مؤشر لإثارة الغبار في {station_label(stn)}: <b>{d_['Shamal Index'].max():.0f}</b> من 100، وأقوى رياح متوقعة <b>{d_['Wind'].max():.0f}</b> كم/س.",
+                                   f"Highest dust-raising index for {station_label(stn)}: <b>{d_['Shamal Index'].max():.0f}</b>/100; strongest forecast wind <b>{d_['Wind'].max():.0f}</b> km/h.")
+                else:
+                    hum = d_.sort_values("TS")
+                    real_line = tr(f"الرطوبة المتوقعة في {station_label(stn)} تتراوح اليوم بين <b>{hum['Humidity'].min():.0f}٪</b> و<b>{hum['Humidity'].max():.0f}٪</b>؛ ارتفاعها بعد الظهر علامة وصول نسيم البحر.",
+                                   f"Forecast humidity for {station_label(stn)} ranges from <b>{hum['Humidity'].min():.0f}%</b> to <b>{hum['Humidity'].max():.0f}%</b>; an afternoon rise marks the sea breeze arriving.")
+            if real_line:
+                st.markdown(f"<div dir='{_dir}' style='text-align:{_align};margin-top:10px;background:#0f172a;color:#e2e8f0;border-radius:18px;padding:12px 16px;line-height:1.8'>"
+                            f"🛰️ {real_line}<div style='font-size:13px;opacity:.75;margin-top:4px'>"
+                            f"{tr('المختبر يعزل عملية فيزيائية واحدة لتفهمها؛ أما المحرك فيدمج ثلاثة نماذج عالمية مع التضاريس والمعايرة بالرصد، لذلك قد تختلف النتيجتان.', 'The lab isolates one physical process so you can understand it; the engine blends three global models with terrain and observation calibration, so the two may differ.')}</div></div>",
+                            unsafe_allow_html=True)
+
+            # ---- AI tutor analyses this exact experiment ----
+            if st.button(tr("🤖 حلّل تجربتي بالذكاء الاصطناعي", "🤖 Analyse my experiment with AI"), key=K("ai"), use_container_width=True):
+                if not os.getenv("ANTHROPIC_API_KEY", "").strip():
+                    st.info(tr("لتفعيل التحليل الذكي أضف ANTHROPIC_API_KEY في الخادم. الشرح أعلاه مبني على قواعد النموذج الفيزيائي.",
+                               "Add ANTHROPIC_API_KEY on the server to enable AI analysis. The explanation above comes from the physical model's rules."))
+                else:
+                    pred_txt = lab_physics.verdict_label(sim, pred, "ar") if pred else "لم يسجّل توقعاً"
+                    ctx = (f"تجربة المختبر: {sims[sim]}\nالمدخلات: {json.dumps(params, ensure_ascii=False, default=str)}\n"
+                           f"النتائج: {json.dumps({k_: v_ for k_, v_ in res.items() if not isinstance(v_, list)}, ensure_ascii=False, default=str)}\n"
+                           f"توقّع المتعلم: {pred_txt}\nالنتيجة: {lab_physics.verdict_label(sim, res['verdict'], 'ar')}\n"
+                           f"بيانات المحرك الحقيقية: {re.sub('<[^>]+>', '', real_line)}")
+                    question = ("حلّل هذه التجربة للمتعلّم بلغة واضحة: لماذا جاءت النتيجة هكذا وأي مُدخل كان الحاسم، "
+                                "وإن أخطأ في توقعه فاشرح ما فاته بلطف، ثم اقترح تجربة تالية واحدة محددة بالأرقام ليغيّر فيها مُدخلاً ويرى الفرق، "
+                                "واربطها بحالة حقيقية في الإمارات. لا تتجاوز 180 كلمة."
+                                if _ar_l else
+                                "Analyse this experiment for the learner in plain language: why the result came out this way and which input was decisive; "
+                                "if their prediction was wrong, gently explain what they missed; then suggest one specific next experiment with numbers "
+                                "to change one input and see the difference, linked to a real UAE situation. Answer in English, at most 180 words.")
+                    with st.spinner(tr("المعلّم الذكي يحلل تجربتك...", "The AI tutor is analysing your experiment...")):
+                        ok_, txt_ = ask_tutor_cached(question, ctx)
+                    if ok_ and txt_.strip():
+                        st.markdown(f"<div dir='{_dir}' style='text-align:{_align};margin-top:8px;background:#fff;border:1px solid #ddd6fe;border-radius:18px;padding:14px 18px;line-height:1.9;font-size:16px;color:#0f172a;box-shadow:0 8px 20px rgba(124,58,237,.08)'>"
+                                    f"<div style='font-weight:900;color:#7c3aed;margin-bottom:6px'>🤖 {tr('تحليل المعلّم الذكي', 'AI tutor analysis')}</div>{culture.md_to_html(txt_)}</div>",
+                                    unsafe_allow_html=True)
+                    else:
+                        st.warning(tr("تعذّر الوصول إلى المعلّم الذكي الآن؛ الشرح أعلاه مبني على النموذج الفيزيائي.",
+                                      "Could not reach the AI tutor right now; the explanation above comes from the physical model."))
+        else:
+            st.info(tr("اختر توقعك ثم اضغط «▶ شغّل التجربة» لتشاهد النموذج يعمل وتظهر النتائج والتحليل.",
+                       "Pick your prediction, then press “▶ Run experiment” to watch the model run and see the results and analysis."))
 
     # ---------------- Durur wheel ----------------
     with c_dur:

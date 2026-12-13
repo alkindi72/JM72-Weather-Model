@@ -3013,54 +3013,6 @@ if _PAGE == "bulletin":
 
     AI_CTX["bulletin"] = "\n\n".join(texts[:2])
 
-    # ---------------- monthly warnings register ----------------
-    st.markdown(f"<div class='sec-title' style='margin-top:22px'><span>🗂️</span>{tr('سجل التحذيرات الشهري', 'Monthly warnings register')}</div>"
-                f"<div class='sec-sub'>{tr('كل تحذير يُرقَّم حسب نوعه ويبدأ الترقيم من جديد أول كل شهر، ويُحفظ هنا ببدايته ونهايته وخصائصه وكل تحديثاته. يمكنك تحميل سجل أي شهر.', 'Every warning is numbered by type, restarting each month, and kept here with its start, end, characteristics and updates. Download any month.')}</div>",
-                unsafe_allow_html=True)
-
-    @st.cache_data(ttl=300, show_spinner=False)
-    def _reg_months() -> List[str]:
-        try:
-            return warn_archive.default_store().months()
-        except Exception:
-            return []
-
-    @st.cache_data(ttl=300, show_spinner=False)
-    def _reg_doc(ym: str) -> Dict[str, Any]:
-        try:
-            return warn_archive.default_store().read(ym)[0] or warn_archive.new_doc(ym)
-        except Exception:
-            return warn_archive.new_doc(ym)
-
-    _cur_m = warn_archive.month_key(_now_w)
-    _months = sorted(set(_reg_months()) | {_cur_m}, reverse=True)
-    _m_lbl = lambda ym: (f"{warnings_ai.MONTHS_AR[int(ym[5:]) - 1]} {ym[:4]}" if lang == "ar" else pd.Timestamp(ym + "-01").strftime("%B %Y")) + \
-        (tr(" (الشهر الجاري)", " (current)") if ym == _cur_m else "")
-    _ym = st.selectbox(tr("الشهر", "Month"), _months, format_func=_m_lbl, key="reg_month")
-    _doc = _reg_doc(_ym)
-    _frame = warn_archive.to_frame(_doc, lang)
-    if _frame.empty:
-        st.info(tr("لا توجد تحذيرات مسجلة لهذا الشهر.", "No warnings recorded for this month."))
-    else:
-        _cnt = {}
-        for r_ in _doc["warnings"]:
-            _cnt[r_["kind"]] = _cnt.get(r_["kind"], 0) + 1
-        st.markdown("<div style='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px'>" + "".join(
-            f"<span style='background:#eef2ff;color:#3730a3;border-radius:999px;padding:5px 12px;font-weight:800;font-size:14px'>"
-            f"{(warn_archive.KIND_AR if lang == 'ar' else warn_archive.KIND_EN).get(k_, k_)}: <bdi>{v_}</bdi></span>" for k_, v_ in _cnt.items()) + "</div>",
-                    unsafe_allow_html=True)
-        st.dataframe(_frame, hide_index=True, use_container_width=True)
-    _d1, _d2 = st.columns(2)
-    _d1.download_button(tr("⬇️ تحميل السجل (Excel / CSV)", "⬇️ Download register (Excel / CSV)"), warn_archive.to_csv(_doc, lang),
-                        file_name=f"71wm_warnings_{_ym}.csv", mime="text/csv", use_container_width=True, disabled=_frame.empty)
-    _d2.download_button(tr("⬇️ تحميل البيانات الكاملة (JSON)", "⬇️ Download full data (JSON)"),
-                        json.dumps(_doc, ensure_ascii=False, indent=1).encode("utf-8"),
-                        file_name=f"71wm_warnings_{_ym}.json", mime="application/json", use_container_width=True, disabled=_frame.empty)
-    if _ym == _cur_m:
-        st.caption(tr("الشهر الجاري ما زال مفتوحاً؛ يكتمل سجله مع نهاية الشهر.", "The current month is still open; its register is complete at month end."))
-    if not warn_archive.default_store().durable and st.session_state.get("lab_ok"):
-        st.warning(tr("ملاحظة للمسؤول: السجل محفوظ مؤقتاً على الخادم. أضف WARN_ARCHIVE_TOKEN في Render ليُحفظ دائماً في المستودع.",
-                      "Admin note: the register is only kept on the server. Add WARN_ARCHIVE_TOKEN on Render to keep it permanently in the repository."))
     if texts:
         st.download_button(
             tr("⬇️ تنزيل نص النشرة", "⬇️ Download bulletin text"),
@@ -4094,7 +4046,8 @@ if _PAGE == "lab" and lab_gate():
     )
     _LAB = nav_bar("nav_lab", [("race", tr("🏆 سباق النماذج", "🏆 Model race")),
                                ("learn", tr("🧠 التوقع ذاتي التعلم", "🧠 Self-learning forecast")),
-                               ("engine", tr("⚙️ محرك التعلم", "⚙️ Learning engine")), ("terrain", tr("⛰️ محرك التضاريس", "⛰️ Terrain engine"))], "race")
+                               ("engine", tr("⚙️ محرك التعلم", "⚙️ Learning engine")), ("terrain", tr("⛰️ محرك التضاريس", "⛰️ Terrain engine")),
+                               ("register", tr("🗂️ سجل التحذيرات", "🗂️ Warnings register"))], "race")
 
     if _LAB == "terrain":
         _prof, _real = terrain_profiles()
@@ -4248,6 +4201,55 @@ if _PAGE == "lab" and lab_gate():
         AI_CTX["models"] = lab_sum["headline"] + "\n" + "\n".join(lab_sum["bullets"])
 
     # ===================== Ask 71wm =====================
+    if _LAB == "register":
+        st.markdown(f"<div class='sec-title' style='margin-top:22px'><span>🗂️</span>{tr('سجل التحذيرات الشهري', 'Monthly warnings register')}</div>"
+                    f"<div class='sec-sub'>{tr('كل تحذير يُرقَّم حسب نوعه ويبدأ الترقيم من جديد أول كل شهر، ويُحفظ هنا ببدايته ونهايته وخصائصه وكل تحديثاته. يمكنك تحميل سجل أي شهر.', 'Every warning is numbered by type, restarting each month, and kept here with its start, end, characteristics and updates. Download any month.')}</div>",
+                    unsafe_allow_html=True)
+
+        @st.cache_data(ttl=300, show_spinner=False)
+        def _reg_months() -> List[str]:
+            try:
+                return warn_archive.default_store().months()
+            except Exception:
+                return []
+
+        @st.cache_data(ttl=300, show_spinner=False)
+        def _reg_doc(ym: str) -> Dict[str, Any]:
+            try:
+                return warn_archive.default_store().read(ym)[0] or warn_archive.new_doc(ym)
+            except Exception:
+                return warn_archive.new_doc(ym)
+
+        _cur_m = warn_archive.month_key(_now_w)
+        _months = sorted(set(_reg_months()) | {_cur_m}, reverse=True)
+        _m_lbl = lambda ym: (f"{warnings_ai.MONTHS_AR[int(ym[5:]) - 1]} {ym[:4]}" if lang == "ar" else pd.Timestamp(ym + "-01").strftime("%B %Y")) + \
+            (tr(" (الشهر الجاري)", " (current)") if ym == _cur_m else "")
+        _ym = st.selectbox(tr("الشهر", "Month"), _months, format_func=_m_lbl, key="reg_month")
+        _doc = _reg_doc(_ym)
+        _frame = warn_archive.to_frame(_doc, lang)
+        if _frame.empty:
+            st.info(tr("لا توجد تحذيرات مسجلة لهذا الشهر.", "No warnings recorded for this month."))
+        else:
+            _cnt = {}
+            for r_ in _doc["warnings"]:
+                _cnt[r_["kind"]] = _cnt.get(r_["kind"], 0) + 1
+            st.markdown("<div style='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px'>" + "".join(
+                f"<span style='background:#eef2ff;color:#3730a3;border-radius:999px;padding:5px 12px;font-weight:800;font-size:14px'>"
+                f"{(warn_archive.KIND_AR if lang == 'ar' else warn_archive.KIND_EN).get(k_, k_)}: <bdi>{v_}</bdi></span>" for k_, v_ in _cnt.items()) + "</div>",
+                        unsafe_allow_html=True)
+            st.dataframe(_frame, hide_index=True, use_container_width=True)
+        _d1, _d2 = st.columns(2)
+        _d1.download_button(tr("⬇️ تحميل السجل (Excel / CSV)", "⬇️ Download register (Excel / CSV)"), warn_archive.to_csv(_doc, lang),
+                            file_name=f"71wm_warnings_{_ym}.csv", mime="text/csv", use_container_width=True, disabled=_frame.empty)
+        _d2.download_button(tr("⬇️ تحميل البيانات الكاملة (JSON)", "⬇️ Download full data (JSON)"),
+                            json.dumps(_doc, ensure_ascii=False, indent=1).encode("utf-8"),
+                            file_name=f"71wm_warnings_{_ym}.json", mime="application/json", use_container_width=True, disabled=_frame.empty)
+        if _ym == _cur_m:
+            st.caption(tr("الشهر الجاري ما زال مفتوحاً؛ يكتمل سجله مع نهاية الشهر.", "The current month is still open; its register is complete at month end."))
+        if not warn_archive.default_store().durable:
+            st.warning(tr("ملاحظة للمسؤول: السجل محفوظ مؤقتاً على الخادم. أضف WARN_ARCHIVE_TOKEN في Render ليُحفظ دائماً في المستودع.",
+                          "Admin note: the register is only kept on the server. Add WARN_ARCHIVE_TOKEN on Render to keep it permanently in the repository."))
+
     # ===================== Model race =====================
     if _LAB == "race":
         if sc_t.empty:

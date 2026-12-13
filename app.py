@@ -42,6 +42,28 @@ from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(page_title="71wm AI Weather Model", page_icon="🌩️", layout="wide", initial_sidebar_state="collapsed")
 
+
+_st_plotly_chart = st.plotly_chart
+
+
+def _touch_safe_chart(fig, *args, **kwargs):
+    """On phones a touch used to start a zoom box and the chart 'emptied'. Charts are now fixed (no zoom, no pan);
+    tapping still shows the values."""
+    try:
+        fig.update_layout(dragmode=False)
+        fig.update_xaxes(fixedrange=True)
+        fig.update_yaxes(fixedrange=True)
+    except Exception:
+        pass
+    cfg = dict(kwargs.pop("config", None) or {})
+    cfg.update({"scrollZoom": False, "doubleClick": False, "showTips": False})
+    cfg.setdefault("displayModeBar", False)
+    kwargs["config"] = cfg
+    return _st_plotly_chart(fig, *args, **kwargs)
+
+
+st.plotly_chart = _touch_safe_chart
+
 st.markdown(
     """
 <style>
@@ -148,6 +170,27 @@ st.markdown(
   .bl-table td { padding: 9px 10px; border-top: 1px solid #edf2f7; font-size: 16px !important; text-align: center; }
   .bl-table tr:nth-child(even) td { background: #fafcfd; }
   .bl-table td.bl-reg { font-weight: 800; color: #102a43 !important; text-align: start; white-space: nowrap; }
+  /* phones: every region becomes a small card instead of a six-column row */
+  @media (max-width: 640px) {
+    .bl-day { padding: 12px 12px; }
+    .bl-grid { grid-template-columns: 1fr; }
+    .bl-table, .bl-table tbody, .bl-table tr, .bl-table td { display: block; width: 100%; box-sizing: border-box; }
+    .bl-table { overflow: visible; }
+    .bl-table thead { display: none; }
+    .bl-table { border: none; }
+    .bl-table tr { border: 1px solid #e2e8f0; border-radius: 12px; padding: 8px 12px; margin-bottom: 8px; background: #fff; }
+    .bl-table tr:nth-child(even) td { background: transparent; }
+    .bl-table td { border: none; padding: 3px 0; text-align: start; display: flex; justify-content: space-between; gap: 12px; font-size: 15px !important; }
+    .bl-table td::before { content: attr(data-l); font-weight: 700; color: #64748b; white-space: nowrap; flex: 0 0 auto; }
+    .bl-table td.bl-reg { font-size: 16.5px !important; border-bottom: 1px dashed #e2e8f0; padding-bottom: 6px; margin-bottom: 3px; white-space: normal; }
+    .bl-table td.bl-reg::before { content: none; }
+  }
+  /* phones: the 3D relief map's frame follows the screen instead of the desktop height */
+  @media (max-width: 640px) {
+    div[data-testid="stElementContainer"]:has(.topo-mark) + div[data-testid="stElementContainer"] iframe,
+    div.element-container:has(.topo-mark) + div.element-container iframe { height: 470px !important; }
+  }
+  div[data-testid="stElementContainer"]:has(.topo-mark), div.element-container:has(.topo-mark) { display: none; }
   .t-hi { color: #b91c1c !important; font-weight: 800; }
   .t-lo { color: #1d4ed8 !important; font-weight: 800; }
   .bl-warn { margin-top: 12px; background: #fff7ed; border: 1px solid #fdba74; border-radius: 14px; padding: 10px 14px; }
@@ -1971,6 +2014,7 @@ if _PAGE == "control":
                   ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94), ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33),
                   ("العين" if _ar1 else "Al Ain", 24.21, 55.74), ("ليوا" if _ar1 else "Liwa", 23.13, 53.77),
                   ("الرويس" if _ar1 else "Ruwais", 24.11, 52.73)]
+        st.markdown("<div class='topo-mark'></div>", unsafe_allow_html=True)
         components.html(home_views.topo3d(twin, dashboard_ai.UAE_OUTLINE, lang), height=780)
         st.caption(tr("حدود الدولة في المجسّم تقريبية لأغراض العرض فقط.", "The outline is approximate, for display only."))
 
@@ -2983,8 +3027,10 @@ if _PAGE == "bulletin":
             for name, line in day["sea"]
         )
         rows_html = "".join(
-            f"<tr><td class='bl-reg'>{r['region']}</td><td>{r['sky']}</td><td>{r['phenomena'] or '—'}</td>"
-            f"<td class='t-hi'>{r['tmax']}°</td><td class='t-lo'>{r['tmin']}°</td><td><span dir='ltr'>{r['rh']}</span></td></tr>"
+            f"<tr><td class='bl-reg'>{r['region']}</td><td data-l='{tr('حالة الطقس', 'Sky')}'>{r['sky']}</td>"
+            f"<td data-l='{tr('الظواهر', 'Phenomena')}'>{r['phenomena'] or '—'}</td>"
+            f"<td class='t-hi' data-l='{tr('العظمى', 'Max')}'>{r['tmax']}°</td><td class='t-lo' data-l='{tr('الصغرى', 'Min')}'>{r['tmin']}°</td>"
+            f"<td data-l='{tr('الرطوبة', 'Humidity')}'><span dir='ltr'>{r['rh']}</span></td></tr>"
             for r in day["table"]
         )
         warn_html = ""

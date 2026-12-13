@@ -951,7 +951,7 @@ def _tx3d(ar: bool) -> Dict:
 TOPO3D = r"""<!doctype html><html><head><meta charset='utf-8'><style>
 __FONT__
 *{box-sizing:border-box;margin:0;padding:0}html,body{background:transparent;font-family:'Tajawal',system-ui,sans-serif;overflow:hidden;user-select:none}
-.w{position:relative;height:__H__px;border-radius:28px;overflow:hidden;direction:__DIR__;background:linear-gradient(180deg,#9cc3e4 0%,#cfe2f0 22%,#e9eef2 40%,#e9eef2 100%);
+.w{position:relative;height:min(__H__px,calc(100vh - 6px));border-radius:28px;overflow:hidden;direction:__DIR__;background:linear-gradient(180deg,#9cc3e4 0%,#cfe2f0 22%,#e9eef2 40%,#e9eef2 100%);
  border:1px solid rgba(148,163,184,.3);box-shadow:0 28px 70px rgba(2,6,23,.35)}
 canvas{position:absolute;inset:0;width:100%;height:100%}
 #fx,#lb,#ov{pointer-events:none}#ov{mix-blend-mode:multiply}
@@ -1001,7 +1001,16 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
  background:rgba(233,238,242,.85);transition:opacity .8s}
 .load i{width:44px;height:44px;border-radius:50%;border:4px solid #bae6fd;border-top-color:#0284c7;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
 .credit{position:absolute;z-index:3;top:64px;left:50%;transform:translateX(-50%);font-size:10.5px;color:#475569;background:rgba(255,255,255,.7);padding:2px 10px;border-radius:99px;white-space:nowrap}
-@media(max-width:820px){.ai,.leg,.title{display:none}}
+@media(max-width:820px){.ai,.leg,.title{display:none}} @media(max-width:600px){
+ .top{top:8px;left:8px;right:8px;gap:6px}
+ .seg{max-width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;border-radius:13px;padding:3px}
+ .seg::-webkit-scrollbar{display:none}
+ .seg button{font-size:11.5px;padding:6px 9px;white-space:nowrap;flex:0 0 auto}
+ .op{display:none}
+ .credit{top:46px;font-size:8.5px;white-space:normal;text-align:center;max-width:94%;line-height:1.3}
+ .tl{min-width:0;font-size:11.5px}
+ .pin{display:none}
+}
 </style></head><body><div class='w' id='w'>
 <canvas id='base'></canvas><canvas id='ov'></canvas><canvas id='fx'></canvas><canvas id='lb'></canvas>
 <div class='load' id='load'><i></i><span>__LOADING__</span></div>

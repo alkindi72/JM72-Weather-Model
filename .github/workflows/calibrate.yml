@@ -37,14 +37,27 @@ jobs:
           OPEN_METEO_API_KEY: ${{ secrets.OPEN_METEO_API_KEY }}
         run: python calibrate.py --years "${{ github.event.inputs.years || '4' }}" --out calibration.json
 
+      # keep a copy of the result even if saving to the repository fails
+      - name: Keep the result as a downloadable file
+        if: always() && hashFiles('calibration.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: calibration
+          path: calibration.json
+          retention-days: 30
+
       - name: Commit calibration
         run: |
-          if [ -n "$(git status --porcelain calibration.json)" ]; then
-            git config user.name "71wm-bot"
-            git config user.email "71wm-bot@users.noreply.github.com"
-            git add calibration.json
-            git commit -m "Update calibration from observations"
-            git push
-          else
-            echo "No change"
+          if [ -z "$(git status --porcelain calibration.json)" ]; then
+            echo "No change"; exit 0
           fi
+          git config user.name "71wm-bot"
+          git config user.email "71wm-bot@users.noreply.github.com"
+          git add calibration.json
+          git commit -m "Update calibration from observations"
+          # the repository may have changed during the long training: replay this commit on top of it
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            echo "push attempt $i failed, retrying"; sleep $((i * 10))
+          done
+          exit 1

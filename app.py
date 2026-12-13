@@ -4005,6 +4005,8 @@ with tab7:
         else:
             ph_lbl = {"storm": tr("⛈️ العواصف الرعدية", "⛈️ Thunderstorms"), "rain": tr("🌧️ الأمطار", "🌧️ Rain"), "fog": tr("🌫️ الضباب", "🌫️ Fog"),
                       "dust": tr("🌪️ الغبار", "🌪️ Dust"), "kous": tr("☁️ الكوس", "☁️ Al-Kous")}
+            _win = int(_cal.get("window_h", 1) or 1)
+            st.caption(tr(f"نافذة التحقق: {'ساعة بساعة' if _win == 1 else f'فترات من {_win} ساعات'} · " , f"Verification window: {'hour by hour' if _win == 1 else f'{_win}-hour periods'} · "))
             st.caption(tr(f"آخر تدريب: {_cal.get('trained_at', '—')} · الفترة {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} مطارات · التقسيم الزمني للاختبار عند {str(_cal.get('split_at', ''))[:10]}",
                           f"Last trained: {_cal.get('trained_at', '—')} · period {' → '.join(_cal.get('period', []))} · {len(_cal.get('airports', {}))} airports · test split at {str(_cal.get('split_at', ''))[:10]}"))
 
@@ -4018,6 +4020,9 @@ with tab7:
                 b_raw, b_cal = t_.get("bss_raw"), t_.get("bss_cal")
                 better = b_cal is not None and b_raw is not None and b_cal > b_raw
                 col = "#16a34a" if (b_cal or -1) > 0.05 else ("#f59e0b" if (b_cal or -1) > -0.02 else "#dc2626")
+                auc_txt = f"{r_['auc']:.2f}" if r_.get("auc") is not None else "—"
+                lag_b = (r_.get("lag") or {}).get("best")
+                lag_txt = f" · {tr('أفضل إزاحة زمنية', 'best time shift')} <bdi>{lag_b:+d} {tr('س', 'h')}</bdi>" if lag_b is not None else ""
                 cards.append(
                     f"<div class='ai-card' style='border-top:4px solid {col}'><b>{ph_lbl.get(ph, ph)}</b>"
                     f"<div style='font-size:12.5px;opacity:.8'>{tr('أحداث مرصودة', 'observed events')}: <bdi>{r_['events_total']}</bdi> · "
@@ -4028,10 +4033,14 @@ with tab7:
                     f"<div style='font-size:22px;font-weight:900;color:{col}'><bdi>{_fmt(b_cal)}</bdi></div></div></div>"
                     f"<div style='font-size:12.5px;margin-top:6px'>{tr('اكتشاف', 'Detected')} <bdi>{_fmt(t_['cal']['pod'], True)}</bdi> · "
                     f"{tr('إنذار كاذب', 'False alarms')} <bdi>{_fmt(t_['cal']['far'], True)}</bdi> · CSI <bdi>{_fmt(t_['cal']['csi'], True)}</bdi></div>"
-                    f"<div style='font-size:11.5px;opacity:.7;margin-top:4px'>{('✅ ' + tr('المعايرة حسّنت الدقة', 'calibration improved accuracy')) if better else ('• ' + tr('دون تحسن واضح بعد', 'no clear gain yet'))}</div></div>")
+                    f"<div style='font-size:12.5px;margin-top:4px'>{tr('قدرة التمييز', 'Discrimination')} AUC <bdi>{auc_txt}</bdi>{lag_txt}</div>"
+                    f"<div style='font-size:12px;margin-top:6px;font-weight:800;color:{'#15803d' if calibrate.usable(_cal, ph) else '#92400e'}'>"
+                    f"{('✅ ' + tr('مطبّقة على توقعات الموقع', 'applied to the site forecasts')) if calibrate.usable(_cal, ph) else ('⏸ ' + tr('غير مطبّقة: لم تثبت تحسناً كافياً بعد، ويُعرض المؤشر الفيزيائي كما هو', 'not applied: no proven gain yet, the physical index is shown as is'))}</div></div>")
             st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
             st.caption(tr("المهارة (Brier Skill Score): 0 = مثل المعدل المناخي، وكل ما فوق الصفر أفضل منه، و1 = توقع مثالي. الاكتشاف والإنذار الكاذب محسوبان على فترة الاختبار فقط.",
                           "Skill (Brier Skill Score): 0 = as good as climatology, above 0 is better, 1 = perfect. Detection and false alarms are computed on the test period only."))
+            st.caption(tr("قدرة التمييز (AUC): 0.5 = لا يميّز بين أيام الظاهرة وغيرها، 0.7 جيد، 0.8 فأكثر ممتاز. لا تُطبَّق المعايرة على توقعات الموقع إلا إذا حسّنت المهارة على بيانات لم يرها التدريب.",
+                          "Discrimination (AUC): 0.5 = cannot tell event periods from others, 0.7 good, 0.8+ excellent. A calibration is applied to the site only if it improved skill on data the training never saw."))
             ph_pick = st.selectbox(tr("منحنى الموثوقية", "Reliability diagram"), list(_cal["results"]), format_func=lambda k: ph_lbl.get(k, k), key="cal_rel")
             tst = _cal["results"][ph_pick]["test"]
             fig = go.Figure()

@@ -108,7 +108,13 @@ def label_events(obs: pd.DataFrame) -> pd.DataFrame:
     df["fog"] = fogcode | ((vs < 0.62) & mist)
     dust = wx.map(lambda w: has(w, ("DU", "SA", "DS", "SS", "PO")))
     haze = wx.map(lambda w: has(w, ("HZ",)))
-    df["dust"] = dust | (haze & (vs <= 3.1))
+    nan_col = pd.Series(np.nan, index=df.index)
+    tf = pd.to_numeric(df.get("tmpf", nan_col), errors="coerce")
+    dfp = pd.to_numeric(df.get("dwpf", nan_col), errors="coerce")
+    tc, dc = (tf - 32) / 1.8, (dfp - 32) / 1.8
+    rh = 100 * np.exp(17.62 * dc / (243.12 + dc) - 17.62 * tc / (243.12 + tc))
+    # HZ in a humid Gulf morning is moisture haze; only dry haze (RH < 55 %) with reduced visibility is dust
+    df["dust"] = dust | (haze & (vs <= 3.1) & ((rh < 55) | rh.isna()))
     low = pd.Series(False, index=df.index)
     for i in (1, 2, 3):
         cov = df.get(f"skyc{i}", pd.Series("", index=df.index)).fillna("").astype(str)
@@ -316,8 +322,51 @@ def best_threshold(p: np.ndarray, y: np.ndarray) -> float:
     return float(cands[int(np.argmax(scores))])
 
 
-def train(data: pd.DataFrame, split: float = 0.7) -> Dict:
-    """data: station, hour, cls, <ph>_i (index 0-100) and <ph> (0/1)."""
+def to_windows(data: pd.DataFrame, hours: int = 6) -> pd.DataFrame:
+    """Event verification over time windows (00-06, 06-12, 12-18, 18-24 local), as forecast centres do for
+    convective and visibility events: observed = the event happened at least once in the window,
+    forecast = the highest index in the window. A storm forecast at 15:00 that arrives at 16:00 is a hit."""
+    if hours <= 1:
+        return data
+    d = data.copy()
+    d["hour"] = d["hour"].dt.floor(f"{hours}h")
+    agg = {c: "max" for c in d.columns if c in PHENOMENA or c.endswith("_i")}
+    agg["cls"] = "first"
+    return d.groupby(["station", "hour"], as_index=False).agg(agg)
+
+
+def auc(score: np.ndarray, y: np.ndarray) -> Optional[float]:
+    """Area under the ROC curve: 0.5 = no discrimination, 1 = perfect (rank formulation, ties averaged)."""
+    y = np.asarray(y, float)
+    n1, n0 = int(y.sum()), int(len(y) - y.sum())
+    if n1 == 0 or n0 == 0:
+        return None
+    r = pd.Series(np.asarray(score, float)).rank(method="average").to_numpy()
+    return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
+
+
+def best_lag(data: pd.DataFrame, ph: str, lags=range(-3, 4)) -> Dict:
+    """Does the index discriminate best when shifted in time? A best lag far from 0 means a timing problem."""
+    out = {}
+    d = data.sort_values(["station", "hour"])
+    for lag in lags:
+        sh = d.groupby("station")[f"{ph}_i"].shift(lag)
+        m = sh.notna() & d[ph].notna()
+        a = auc(sh[m].to_numpy(), d.loc[m, ph].to_numpy())
+        if a is not None:
+            out[lag] = round(a, 3)
+    lag = max(out, key=out.get) if out else 0
+    return {"best": lag, "auc_by_lag": out}
+
+
+USE_MIN_BSS = 0.02
+USE_MIN_EVENTS = 30
+
+
+def train(data: pd.DataFrame, split: float = 0.7, window_h: int = 1) -> Dict:
+    """data: station, hour, cls, <ph>_i (index 0-100) and <ph> (0/1). window_h > 1 verifies over time windows."""
+    lags = {ph: best_lag(data, ph) for ph in PHENOMENA} if window_h > 1 else {}
+    data = to_windows(data, window_h)
     data = data.sort_values("hour").reset_index(drop=True)
     cut = data["hour"].quantile(split)
     tr, te = data[data["hour"] <= cut], data[data["hour"] > cut]
@@ -334,6 +383,7 @@ def train(data: pd.DataFrame, split: float = 0.7) -> Dict:
         cal_te = predict(w, d_te[idx], d_te["cls"].to_numpy())
         clim = float(y_tr.mean()) if len(y_tr) else 0.0
         b_raw, b_cal, b_cli = brier(raw_te, y_te), brier(cal_te, y_te), brier(np.full(len(y_te), clim), y_te)
+        bss_cal = round(1 - b_cal / b_cli, 3) if b_cli > 0 else None
         thr = best_threshold(predict(w, d_tr[idx], d_tr["cls"].to_numpy()), y_tr) if ev >= 5 else 0.4
         all_d = data.dropna(subset=[col, idx])
         ev_all = int(all_d[col].sum())
@@ -342,24 +392,38 @@ def train(data: pd.DataFrame, split: float = 0.7) -> Dict:
             "coef": [round(float(x), 4) for x in w_all], "threshold": round(thr, 3),
             "n_train": int(len(y_tr)), "n_test": int(len(y_te)), "events_train": ev, "events_test": int(y_te.sum()),
             "events_total": ev_all, "base_rate": round(clim, 5),
+            "auc": round(auc(raw_te, y_te), 3) if auc(raw_te, y_te) is not None else None,
+            "lag": lags.get(ph),
+            # the site only uses a calibration that has proven itself on unseen data
+            "use": bool(bss_cal is not None and bss_cal >= USE_MIN_BSS and int(y_te.sum()) >= USE_MIN_EVENTS),
             "test": {
                 "brier_raw": round(b_raw, 5), "brier_cal": round(b_cal, 5), "brier_clim": round(b_cli, 5),
                 "bss_raw": round(1 - b_raw / b_cli, 3) if b_cli > 0 else None,
-                "bss_cal": round(1 - b_cal / b_cli, 3) if b_cli > 0 else None,
+                "bss_cal": bss_cal,
                 "raw": contingency(raw_te, y_te, 0.5), "cal": contingency(cal_te, y_te, thr),
                 "reliability_raw": reliability(raw_te, y_te), "reliability_cal": reliability(cal_te, y_te),
             },
             "by_class": {c: {"events": int(all_d.loc[all_d["cls"] == c, col].sum()), "hours": int((all_d["cls"] == c).sum())} for c in CLASSES},
         }
-    return {"split_at": str(cut), "results": res}
+    return {"split_at": str(cut), "window_h": window_h, "results": res}
+
+
+def usable(cal: Optional[Dict], ph: str) -> bool:
+    try:
+        r = cal["results"][ph]
+    except (TypeError, KeyError):
+        return False
+    if "use" in r:
+        return bool(r["use"])
+    t = r.get("test", {})        # older files: same rule
+    return (t.get("bss_cal") or -1) >= USE_MIN_BSS and r.get("events_test", 0) >= USE_MIN_EVENTS
 
 
 def apply(cal: Optional[Dict], ph: str, index: float, cls: str) -> float:
     """Calibrated probability (0-100) for one value; identity when no calibration is available."""
-    try:
-        w = cal["results"][ph]["coef"]
-    except (TypeError, KeyError):
+    if not usable(cal, ph):
         return index
+    w = cal["results"][ph]["coef"]
     return float(predict(w, np.array([index]), np.array([cls]))[0] * 100)
 
 
@@ -372,6 +436,7 @@ def main(argv=None) -> int:
     ap.add_argument("--years", type=float, default=4.0)
     ap.add_argument("--out", default="calibration.json")
     ap.add_argument("--model", default="best_match")
+    ap.add_argument("--window", type=int, default=6, help="verification window in hours (1 = hour by hour)")
     a = ap.parse_args(argv)
     end = (datetime.now(timezone.utc) - timedelta(days=2)).date()
     start = max(date(2022, 1, 1), end - timedelta(days=int(365 * a.years)))
@@ -391,7 +456,7 @@ def main(argv=None) -> int:
     idx = indices(fc, profiles)
     data = idx.merge(obs, on=["station", "hour"], how="inner")
     print(f"matched: {len(data)} airport-hours", flush=True)
-    out = train(data)
+    out = train(data, window_h=a.window)
     out.update({"trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "period": [str(start), str(end)],
                 "model": a.model, "airports": {c: AIRPORTS[c][:2] for c in AIRPORTS}, "dem": dem is not None,
                 "classes": {c: terrain_ai.station_class(profiles[c]) for c in AIRPORTS}})
@@ -399,7 +464,9 @@ def main(argv=None) -> int:
         json.dump(out, fh, ensure_ascii=False, indent=1)
     for ph, r in out["results"].items():
         t = r["test"]
-        print(f"{ph:6s} events {r['events_total']:5d}  BSS raw {t['bss_raw']}  cal {t['bss_cal']}  CSI {t['cal']['csi']}")
+        lag = (r.get("lag") or {}).get("best")
+        print(f"{ph:6s} windows with event {r['events_total']:5d}  AUC {r['auc']}  BSS raw {t['bss_raw']}  cal {t['bss_cal']}  "
+              f"CSI {t['cal']['csi']}  best lag {lag} h  {'USED' if r['use'] else 'not used (skill too low)'}")
     return 0
 
 

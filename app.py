@@ -820,7 +820,8 @@ def compute_probs(hourly, api_times, name, coords, dt):
         if _CAL_RUN == "unset":
             _CAL_RUN = load_calibration()
         fp = _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
-        res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN)
+        cams_ = (_CAMS_RUN.get(name) or {}).get(dt.strftime("%Y-%m-%dT%H:00"))
+        res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_)
         storm, fog, alkous, shamal, drizzle, why = res["storm"], res["fog"], res["kous"], res["dust"], res["rain"], res["why"]
     except Exception:
         pass
@@ -976,6 +977,30 @@ def fetch_metar_latest() -> Dict[str, Tuple[float, pd.Timestamp]]:
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_station_cams() -> Dict[str, Dict[str, float]]:
+    """CAMS surface dust (µg/m³) at every forecast point, five days hourly: dust carried in from outside the UAE."""
+    names = list(STATIONS)
+    try:
+        r = om_get(om_url("air"), {"latitude": ",".join(str(STATIONS[n]["lat"]) for n in names),
+                                   "longitude": ",".join(str(STATIONS[n]["lon"]) for n in names),
+                                   "hourly": "dust", "forecast_days": 5, "past_days": 1, "timezone": "Asia/Dubai"}, timeout=40)
+        if r.status_code != 200:
+            return {}
+        blocks = r.json()
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        out = {}
+        for n, b in zip(names, blocks):
+            h = (b or {}).get("hourly") or {}
+            out[n] = {t: float(v) for t, v in zip(h.get("time") or [], h.get("dust") or []) if v is not None}
+        return out
+    except Exception:
+        return {}
+
+
+_CAMS_RUN: Dict[str, Dict[str, float]] = {}
+
+
 def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
     """Fetch the three models once and turn them into the station/time table.
 
@@ -985,6 +1010,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
     timeline = [base + timedelta(hours=i) for i in range(24 * 5)]
     timeline_str = [f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')} - {dt.strftime('%H:%M')}" for dt in timeline]
     ok, live = fetch_live(STATIONS, cycle)
+    global _CAMS_RUN
+    _CAMS_RUN = fetch_station_cams()
     LEARNED = trained_learner()
     AIFS = fetch_aifs_surface(cycle) if LEARNED else {}
     rows: List[Dict[str, Any]] = []
@@ -4109,6 +4136,11 @@ if _PAGE == "lab" and lab_gate():
                 auc_txt = f"{r_['auc']:.2f}" if r_.get("auc") is not None else "—"
                 lag_b = (r_.get("lag") or {}).get("best")
                 lag_txt = f" · {tr('أفضل إزاحة زمنية', 'best time shift')} <bdi>{lag_b:+d} {tr('س', 'h')}</bdi>" if lag_b is not None else ""
+                parts_ = r_.get("auc_parts") or {}
+                if parts_.get("wind") is not None and parts_.get("cams") is not None:
+                    lag_txt += (f"<div style='font-size:12px;opacity:.85;margin-top:3px'>{tr('حسب المصدر', 'By source')}: "
+                                f"{tr('رياح محلية', 'local wind')} <bdi>{parts_['wind']:.2f}</bdi> · CAMS <bdi>{parts_['cams']:.2f}</bdi> · "
+                                f"{tr('مدمج', 'combined')} <bdi>{r_['auc']:.2f}</bdi></div>")
                 cards.append(
                     f"<div class='ai-card' style='border-top:4px solid {col}'><b>{ph_lbl.get(ph, ph)}</b>"
                     f"<div style='font-size:12.5px;opacity:.8'>{tr('أحداث مرصودة', 'observed events')}: <bdi>{r_['events_total']}</bdi> · "

@@ -454,6 +454,7 @@ REASONS = {
     "southerly": ("رياح جنوبية نشطة في الداخل", "fresh southerlies inland"),
     "sheltered": ("محمي بجبال الحجر", "sheltered by the Hajar"),
     "wet_soil": ("تربة رطبة تقلل إثارة الغبار", "moist soil limits dust"),
+    "advected": ("غبار محمول من خارج الدولة وفق نموذج CAMS", "dust carried in from outside the UAE (CAMS)"),
 }
 
 
@@ -465,3 +466,68 @@ def explain(keys: List[str], lang: str) -> str:
             seen.add(k)
             out.append(REASONS[k][idx])
     return ("، " if lang == "ar" else ", ").join(out)
+
+
+# ---------------------------------------------------------------------------
+# One forecast point/hour -> calibrated probabilities (shared by the site and the alert service)
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Dust from two sources: lifted locally by the wind (shamal index) or carried in (CAMS concentration)
+# ---------------------------------------------------------------------------
+CAMS_MID = 300.0     # µg/m³ near the surface ≈ 3–4 km visibility (D'Almeida 1986): the 50 % point
+
+
+def cams_dust_index(conc: Optional[float]) -> float:
+    """Chance (0-100) of a dust event from the CAMS surface concentration (logistic in log-concentration)."""
+    if conc is None or conc != conc or conc <= 0:
+        return 0.0
+    return float(100.0 / (1.0 + math.exp(-3.0 * (math.log(conc) - math.log(CAMS_MID)))))
+
+
+def dust_combined(local: float, conc: Optional[float]) -> Tuple[float, bool]:
+    """Either source can bring dust: P = 1 − (1 − P_local)(1 − P_advected). Returns (index, advected dominates)."""
+    a = cams_dust_index(conc)
+    comb = 100.0 * (1.0 - (1.0 - local / 100.0) * (1.0 - a / 100.0))
+    return float(min(100.0, comb)), a >= 15.0 and a > local
+
+
+def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: Optional[float] = None) -> Dict:
+    """g(key, default) reads one hourly model value. Returns storm/rain/fog/kous/dust (0-100) and the physical reasons."""
+    temp = g("temperature_2m", 35.0)
+    rh = g("relative_humidity_2m", 50.0)
+    wind_dir = g("winddirection_10m", 0.0)
+    wind = g("windspeed_10m", 0.0)
+    gust = g("windgusts_10m", wind)
+    precip_prob = g("precipitation_probability", 0.0)
+    v = {
+        "t2": temp, "td2": g("dew_point_2m"), "rh2": rh, "ws10": wind, "wd10": wind_dir, "gust": gust,
+        "cape": g("cape", 0.0), "cin": g("convective_inhibition"), "li": g("lifted_index"), "pbl": g("boundary_layer_height"),
+        "tcwv": g("total_column_integrated_water_vapour"),
+        "rh925": g("relative_humidity_925hPa", rh), "rh850": g("relative_humidity_850hPa", 50.0),
+        "rh700": g("relative_humidity_700hPa", 50.0), "rh500": g("relative_humidity_500hPa", 50.0),
+        "ws925": g("windspeed_925hPa", wind * 1.5), "wd925": g("winddirection_925hPa", wind_dir),
+        "ws850": g("windspeed_850hPa", wind * 1.6), "wd850": g("winddirection_850hPa", wind_dir),
+        "ws700": g("windspeed_700hPa", wind * 1.8), "wd700": g("winddirection_700hPa", wind_dir),
+        "cloud_low": g("cloudcover_low", 0.0), "cloud_mid": g("cloudcover_mid", 0.0),
+        "vis": g("visibility"), "soil": g("soil_moisture_0_to_1cm"), "precip_prob": precip_prob,
+    }
+    if v["cin"] is None:
+        v["cin"] = 0.0
+    res = evaluate(fp, v, dt.hour, dt.month)
+    out = {"storm": res["storm"], "fog": res["fog"], "kous": res["kous"], "dust": res["shamal"],
+           "rain": rain_prob(res["storm"], precip_prob, res["kous_drizzle"], lat, lon), "why": res["why"],
+           "dust_wind": res["shamal"]}
+    if dust_ext is not None:
+        out["dust"], adv = dust_combined(res["shamal"], dust_ext)
+        if adv:
+            out["why"] = {**out["why"], "shamal": ["advected"] + [k for k in out["why"].get("shamal", []) if k != "advected"]}
+    if cal:
+        from calibrate import apply as _apply   # lazy: calibrate imports this module
+        cls = station_class(fp)
+        # a dust calibration is only valid for the same inputs it was trained on (wind only, or wind + CAMS)
+        dust_ok = (cal.get("dust_inputs", "wind") == "wind+cams") == (dust_ext is not None)
+        for ph in ("storm", "rain", "fog", "kous", "dust"):
+            if ph == "dust" and not dust_ok:
+                continue
+            out[ph] = _apply(cal, ph, out[ph], cls)
+    return out

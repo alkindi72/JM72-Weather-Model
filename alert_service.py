@@ -177,10 +177,32 @@ def fetch_models(get: Callable, points) -> Dict[str, List[dict]]:
     return out
 
 
+def fetch_cams(get: Callable, points) -> List[Dict[str, float]]:
+    """CAMS surface dust per point (time -> µg/m³); empty dicts when unavailable (wind-only dust then)."""
+    key = os.environ.get("OPEN_METEO_API_KEY", "").strip()
+    url = ("https://customer-air-quality-api.open-meteo.com/v1/air-quality" if key
+           else "https://air-quality-api.open-meteo.com/v1/air-quality")
+    params = {"latitude": ",".join(str(p[2]) for p in points), "longitude": ",".join(str(p[3]) for p in points),
+              "hourly": "dust", "forecast_days": 3, "timezone": "Asia/Dubai"}
+    if key:
+        params["apikey"] = key
+    try:
+        r = get(url, params=params, timeout=60)
+        if r.status_code == 200:
+            data = r.json()
+            data = data if isinstance(data, list) else [data]
+            if len(data) == len(points):
+                return [{t: float(v) for t, v in zip((b.get("hourly") or {}).get("time") or [], (b.get("hourly") or {}).get("dust") or [])
+                         if v is not None} for b in data]
+    except Exception:
+        pass
+    return [{} for _ in points]
+
+
 # ---------------------------------------------------------------------------
 # Probabilities -> consensus -> levels -> regional events
 # ---------------------------------------------------------------------------
-def point_hours(block: dict, fp: dict, lat: float, lon: float, cal, now: datetime) -> Dict[datetime, dict]:
+def point_hours(block: dict, fp: dict, lat: float, lon: float, cal, now: datetime, cams: Optional[Dict[str, float]] = None) -> Dict[datetime, dict]:
     h = block["hourly"]
     out = {}
     for i, stamp in enumerate(h.get("time") or []):
@@ -200,7 +222,7 @@ def point_hours(block: dict, fp: dict, lat: float, lon: float, cal, now: datetim
                 return default if x != x else x
             except (TypeError, ValueError):
                 return default
-        out[dt] = terrain_ai.forecast_point(g, fp, dt, lat, lon, cal)
+        out[dt] = terrain_ai.forecast_point(g, fp, dt, lat, lon, cal, dust_ext=(cams or {}).get(dt.strftime("%Y-%m-%dT%H:00")))
     return out
 
 
@@ -221,13 +243,13 @@ def smooth(levels: List[int]) -> List[int]:
     return out
 
 
-def build_events(models: Dict[str, List[dict]], profiles: Dict[str, dict], cal, now: datetime) -> Dict[str, dict]:
+def build_events(models: Dict[str, List[dict]], profiles: Dict[str, dict], cal, now: datetime, cams: Optional[List[Dict[str, float]]] = None) -> Dict[str, dict]:
     pts = all_points()
     hours = [now + timedelta(hours=k) for k in range(HORIZON_H + 1)]
     per_point = []   # (region, name, {ph: [(prob, why)] per hour})
     for j, (rk, name, la, lo, _, _) in enumerate(pts):
         fp = profiles[name]
-        model_hours = [point_hours(models[m][j], fp, la, lo, cal, now) for m in models]
+        model_hours = [point_hours(models[m][j], fp, la, lo, cal, now, (cams or [{}] * len(pts))[j]) for m in models]
         series = {}
         for ph in LEVELS:
             lv, pr, wy = [], [], []
@@ -628,7 +650,8 @@ def main(get: Callable = requests.get, post: Callable = requests.post, now: Opti
         cal = cal if cal.get("results") else None
     except Exception:
         cal = None
-    events = build_events(models, profiles, cal, now)
+    cams = fetch_cams(get, pts)
+    events = build_events(models, profiles, cal, now, cams)
     state = load_state()
     report = run(now, events, state, targets, wa)
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")

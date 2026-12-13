@@ -225,6 +225,54 @@ def fetch_forecasts(get: Callable, start: date, end: date, model: str = "best_ma
     return f.drop(columns=["time"])
 
 
+def air_url() -> str:
+    key = os.getenv("OPEN_METEO_API_KEY", "").strip()
+    return ("https://customer-air-quality-api.open-meteo.com/v1/air-quality" if key
+            else "https://air-quality-api.open-meteo.com/v1/air-quality")
+
+
+def fetch_cams(get: Callable, start: date, end: date) -> pd.DataFrame:
+    """CAMS global surface dust (µg/m³) and aerosol optical depth at the airports (archive from Aug 2022)."""
+    import time
+    codes = list(AIRPORTS)
+    key = os.getenv("OPEN_METEO_API_KEY", "").strip()
+    frames, a = [], max(start, date(2022, 8, 1))
+    while a <= end:
+        b = min(end, a + timedelta(days=CHUNK_DAYS * 3 - 1))      # two variables only: bigger chunks are fine
+        params = {"latitude": ",".join(str(AIRPORTS[c][2]) for c in codes), "longitude": ",".join(str(AIRPORTS[c][3]) for c in codes),
+                  "hourly": "dust,aerosol_optical_depth", "domains": "cams_global",
+                  "start_date": a.isoformat(), "end_date": b.isoformat(), "timezone": "Asia/Dubai"}
+        if key:
+            params["apikey"] = key
+        r = robust_get(get, air_url(), params, timeout=150, label=f"CAMS {a}→{b}")
+        if getattr(r, "status_code", 0) == 200:
+            data = r.json()
+            data = data if isinstance(data, list) else [data]
+            for code, block in zip(codes, data):
+                h = block.get("hourly") or {}
+                if h.get("time"):
+                    f = pd.DataFrame({"hour": pd.to_datetime(h["time"]), "cams_dust": h.get("dust"), "cams_aod": h.get("aerosol_optical_depth")})
+                    f["station"] = code
+                    frames.append(f)
+        a = b + timedelta(days=1)
+        time.sleep(PAUSE_S)
+    if not frames:
+        return pd.DataFrame(columns=["station", "hour", "cams_dust", "cams_aod"])
+    return pd.concat(frames, ignore_index=True)
+
+
+def add_cams(idx: pd.DataFrame, cams: pd.DataFrame) -> Tuple[pd.DataFrame, str]:
+    """dust_i becomes wind + CAMS; the two parts are kept so their skill can be compared."""
+    if cams is None or cams.empty or cams["cams_dust"].notna().sum() == 0:
+        return idx, "wind"
+    d = idx.merge(cams, on=["station", "hour"], how="left")
+    d["dust_wind_i"] = d["dust_i"]
+    d["dust_cams_i"] = d["cams_dust"].map(lambda c: terrain_ai.cams_dust_index(None if pd.isna(c) else float(c)))
+    has = d["cams_dust"].notna()
+    d.loc[has, "dust_i"] = [terrain_ai.dust_combined(float(l), float(c))[0] for l, c in zip(d.loc[has, "dust_wind_i"], d.loc[has, "cams_dust"])]
+    return d.drop(columns=["cams_dust", "cams_aod"]), "wind+cams"
+
+
 def _num(x, d=None):
     try:
         x = float(x)
@@ -404,6 +452,9 @@ def train(data: pd.DataFrame, split: float = 0.7, window_h: int = 1) -> Dict:
             "events_total": ev_all, "base_rate": round(float(y.mean()) if len(y) else 0.0, 5),
             "auc": round(a_, 3) if a_ is not None else None,
             "lag": lags.get(ph),
+            "auc_parts": ({k_: (round(auc(np.clip(d[c_].to_numpy(float) / 100, 0, 1), y), 3) if auc(np.clip(d[c_].to_numpy(float) / 100, 0, 1), y) is not None else None)
+                           for k_, c_ in (("wind", "dust_wind_i"), ("cams", "dust_cams_i")) if c_ in d}
+                          if ph == "dust" else None),
             # the site only uses a calibration that has proven itself on months it never saw
             "use": bool(bss_cal is not None and bss_cal >= USE_MIN_BSS and ev_all >= USE_MIN_EVENTS),
             "test": {
@@ -464,9 +515,13 @@ def main(argv=None) -> int:
         dem = None
     profiles = {c: terrain_ai.fingerprint(c, AIRPORTS[c][2], AIRPORTS[c][3], KINDS[c], None, dem) for c in AIRPORTS}
     idx = indices(fc, profiles)
+    cams = fetch_cams(requests.get, start, end)
+    print(f"CAMS dust: {cams['cams_dust'].notna().sum() if not cams.empty else 0} airport-hours", flush=True)
+    idx, dust_inputs = add_cams(idx, cams)
     data = idx.merge(obs, on=["station", "hour"], how="inner")
     print(f"matched: {len(data)} airport-hours", flush=True)
     out = train(data, window_h=a.window)
+    out["dust_inputs"] = dust_inputs
     out.update({"trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "period": [str(start), str(end)],
                 "model": a.model, "airports": {c: AIRPORTS[c][:2] for c in AIRPORTS}, "dem": dem is not None,
                 "classes": {c: terrain_ai.station_class(profiles[c]) for c in AIRPORTS}})
@@ -475,6 +530,8 @@ def main(argv=None) -> int:
     for ph, r in out["results"].items():
         t = r["test"]
         lag = (r.get("lag") or {}).get("best")
+        if r.get("auc_parts"):
+            print(f"       dust AUC by source: wind only {r['auc_parts'].get('wind')} · CAMS only {r['auc_parts'].get('cams')} · combined {r['auc']}")
         print(f"{ph:6s} windows with event {r['events_total']:5d}  AUC {r['auc']}  BSS raw {t['bss_raw']}  cal {t['bss_cal']}  "
               f"CSI {t['cal']['csi']}  best lag {lag} h  {'USED' if r['use'] else 'not used (skill too low)'}")
     return 0

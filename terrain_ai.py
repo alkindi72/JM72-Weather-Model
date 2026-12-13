@@ -521,13 +521,17 @@ def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: 
         out["dust"], adv = dust_combined(res["shamal"], dust_ext)
         if adv:
             out["why"] = {**out["why"], "shamal": ["advected"] + [k for k in out["why"].get("shamal", []) if k != "advected"]}
+    # The physical risk index (0-100) stays the main value: maps, colours and warning thresholds use it.
+    # The calibrated value is the observed frequency of the event within a 6-hour window, kept alongside.
+    for ph in ("storm", "rain", "fog", "kous", "dust"):
+        out[ph + "_cal"] = None
     if cal:
-        from calibrate import apply as _apply   # lazy: calibrate imports this module
+        from calibrate import apply as _apply, usable as _usable   # lazy: calibrate imports this module
         cls = station_class(fp)
         # a dust calibration is only valid for the same inputs it was trained on (wind only, or wind + CAMS)
         dust_ok = (cal.get("dust_inputs", "wind") == "wind+cams") == (dust_ext is not None)
         for ph in ("storm", "rain", "fog", "kous", "dust"):
-            if ph == "dust" and not dust_ok:
+            if (ph == "dust" and not dust_ok) or not _usable(cal, ph):
                 continue
-            out[ph] = _apply(cal, ph, out[ph], cls)
+            out[ph + "_cal"] = _apply(cal, ph, out[ph], cls)
     return out

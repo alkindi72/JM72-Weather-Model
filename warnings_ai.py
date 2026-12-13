@@ -200,6 +200,11 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
         wt = _wind_text(w, lang)
         if wt and kind != "fog":
             details.insert(0 if kind == "wind" else len(details), wt)
+        real_col = {"fog": "Fog Real", "storm": "Storm Real", "rain": "Rain Real", "dust": "Dust Real"}.get(kind)
+        if real_col and real_col in w and w[real_col].notna().any():
+            pr = int(round(float(w[real_col].max())))
+            details.append((f"الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو {pr}٪") if ar
+                           else (f"Observation-calibrated chance of occurrence within 6 h: about {pr}%"))
         start, end = min(starts), max(ends)
         out.append({"kind": kind, "icon": icon, "title": t_ar if ar else t_en, "level": level, "areas": areas, "keys": keys,
                     "start": start, "end": end, "now": start <= now or now_flag, "observed": now_flag,

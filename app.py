@@ -797,6 +797,7 @@ def compute_probs(hourly, api_times, name, coords, dt):
     t500 = -10.0
     precip = 0.0
     cams_ = None
+    real: Dict[str, Any] = {}
     why = {}
     try:
         i = int(np.argmin([abs((t - dt).total_seconds()) for t in api_times]))
@@ -828,13 +829,14 @@ def compute_probs(hourly, api_times, name, coords, dt):
         precip = g("precipitation", 0.0)
         res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_)
         storm, fog, alkous, shamal, drizzle, why = res["storm"], res["fog"], res["kous"], res["dust"], res["rain"], res["why"]
+        real = {k_: res.get(k_ + "_cal") for k_ in ("storm", "fog", "kous", "dust", "rain")}
     except Exception:
         pass
     return {
         "storm": storm, "fog": fog, "alkous": alkous, "drizzle": drizzle, "shamal": shamal,
         "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir,
         "cape": cape, "moisture": moisture, "lapse": lapse, "why": why, "t500": t500,
-        "precip": precip, "cams": cams_,
+        "precip": precip, "cams": cams_, "real": real,
     }
 
 # ---------------------------------------------------------------------------
@@ -1155,6 +1157,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "CAPE": round(avg("cape")), "Moisture": round(avg("moisture")), "Lapse": round(avg("lapse"), 1),
                     "T500": round(avg("t500"), 1),
                     "Rain mm": round(avg("precip"), 1),
+                    **{f"{k_.title()} Real": (round(float(np.mean(v_))) if (v_ := [p_["real"][k_] for p_ in probs if p_.get("real", {}).get(k_) is not None]) else None)
+                       for k_ in ("storm", "fog", "kous", "dust", "rain")},
                     "CAMS Dust": (round(probs[0]["cams"]) if probs[0].get("cams") is not None else None),
                     "Why Storm": _why("storm", "storm"), "Why Fog": _why("fog", "fog"),
                     "Why Kous": _why("kous", "alkous"), "Why Dust": _why("shamal", "shamal"),
@@ -4138,12 +4142,12 @@ if _PAGE == "lab" and lab_gate():
                     f"{tr('إنذار كاذب', 'False alarms')} <bdi>{_fmt(t_['cal']['far'], True)}</bdi> · CSI <bdi>{_fmt(t_['cal']['csi'], True)}</bdi></div>"
                     f"<div style='font-size:12.5px;margin-top:4px'>{tr('قدرة التمييز', 'Discrimination')} AUC <bdi>{auc_txt}</bdi>{lag_txt}</div>"
                     f"<div style='font-size:12px;margin-top:6px;font-weight:800;color:{'#15803d' if calibrate.usable(_cal, ph) else '#92400e'}'>"
-                    f"{('✅ ' + tr('مطبّقة على توقعات الموقع', 'applied to the site forecasts')) if calibrate.usable(_cal, ph) else ('⏸ ' + tr('غير مطبّقة: لم تثبت تحسناً كافياً بعد، ويُعرض المؤشر الفيزيائي كما هو', 'not applied: no proven gain yet, the physical index is shown as is'))}</div></div>")
+                    f"{('✅ ' + tr('مستخدمة: تحسب «الاحتمال الفعلي» في التحذيرات', 'in use: gives the “actual chance” in warnings')) if calibrate.usable(_cal, ph) else ('⏸ ' + tr('غير مستخدمة: لم تثبت تحسناً كافياً بعد', 'not used: no proven gain yet'))}</div></div>")
             st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
             st.caption(tr("المهارة (Brier Skill Score): 0 = مثل المعدل المناخي، وكل ما فوق الصفر أفضل منه، و1 = توقع مثالي. الاكتشاف والإنذار الكاذب محسوبان على فترة الاختبار فقط.",
                           "Skill (Brier Skill Score): 0 = as good as climatology, above 0 is better, 1 = perfect. Detection and false alarms are computed on the test period only."))
-            st.caption(tr("قدرة التمييز (AUC): 0.5 = لا يميّز بين أيام الظاهرة وغيرها، 0.7 جيد، 0.8 فأكثر ممتاز. لا تُطبَّق المعايرة على توقعات الموقع إلا إذا حسّنت المهارة على بيانات لم يرها التدريب.",
-                          "Discrimination (AUC): 0.5 = cannot tell event periods from others, 0.7 good, 0.8+ excellent. A calibration is applied to the site only if it improved skill on data the training never saw."))
+            st.caption(tr("قدرة التمييز (AUC): 0.5 = لا يميّز بين أيام الظاهرة وغيرها، 0.7 جيد، 0.8 فأكثر ممتاز. الخرائط والتحذيرات تعمل بالمؤشر الفيزيائي، أما المعايرة فتضيف «الاحتمال الفعلي» لحدوث الظاهرة خلال 6 ساعات، ولا تُستخدم إلا إذا حسّنت المهارة على أشهر لم يرها التدريب.",
+                          "Discrimination (AUC): 0.5 = cannot tell event periods from others, 0.7 good, 0.8+ excellent. Maps and warnings run on the physical index; the calibration adds the “actual chance” of the event within 6 hours and is used only if it improved skill on months the training never saw."))
             ph_pick = st.selectbox(tr("منحنى الموثوقية", "Reliability diagram"), list(_cal["results"]), format_func=lambda k: ph_lbl.get(k, k), key="cal_rel")
             tst = _cal["results"][ph_pick]["test"]
             fig = go.Figure()

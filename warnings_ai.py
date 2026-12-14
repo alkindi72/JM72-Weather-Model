@@ -10,6 +10,7 @@ card and the plain-text push message.
 from __future__ import annotations
 
 import math
+import os
 from typing import Dict, List, Optional, Set
 
 import pandas as pd
@@ -19,6 +20,11 @@ DAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
 DIR_AR = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
 DIR_EN = ["northerly", "north-easterly", "easterly", "south-easterly", "southerly", "south-westerly", "westerly", "north-westerly"]
+
+# A warning is issued only when its observation-calibrated chance of happening is ABOVE this value (percent).
+# At or below it the warning is not issued, and one already issued is withdrawn. Change it here, or set the
+# environment variable WARN_MIN_CHANCE on the server, to move the line for every warning type at once.
+WARN_MIN_CHANCE = float(os.getenv("WARN_MIN_CHANCE", "40"))
 
 LEVEL = {1: ("🟡", "أصفر", "Yellow", "#ca8a04"), 2: ("🟠", "برتقالي", "Orange", "#ea580c"), 3: ("🔴", "أحمر", "Red", "#dc2626")}
 
@@ -30,6 +36,8 @@ HAZARDS = {
     "dust": ("Shamal Index", 48, 6, "تحذير غبار", "Dust warning", "🌪️"),
     "wind": ("Wind", 45, 6, "تحذير رياح نشطة", "Strong wind warning", "💨"),
 }
+# observation-calibrated chance (0-100) of each hazard, from calibration.json through terrain_ai.forecast_point
+REAL_COL = {"fog": "Fog Real", "storm": "Storm Real", "rain": "Rain Real", "dust": "Dust Real"}
 # fog forms more readily in the interior and over coastal sabkhas
 FOG_SECTOR_THRESHOLD = {"الظفرة": 58, "المنطقة الوسطى": 52, "العين": 52, "دبي": 65, "الشارقة وعجمان وأم القيوين": 65}
 
@@ -95,6 +103,20 @@ def _window(series: pd.Series, thr: float, now: pd.Timestamp, lead_h: int):
     return start, last
 
 
+def chance_of(kind: str, w: pd.DataFrame, peak: float) -> Optional[float]:
+    """Chance (%) that the hazard happens in this window.
+
+    The observation-calibrated value when calibration.json is in use for the hazard. When it is not (no
+    calibration yet, or dust inputs that differ from the training), the risk index itself, the same
+    fallback calibrate.apply uses. None for hazards that have no probability at all (wind, sea)."""
+    col = REAL_COL.get(kind)
+    if col is None:
+        return None
+    if col in w and w[col].notna().any():
+        return float(w[col].max())
+    return float(peak)
+
+
 def _wind_text(w: pd.DataFrame, lang: str) -> Optional[str]:
     if w.empty or "Wind" not in w:
         return None
@@ -119,8 +141,14 @@ def _rain_rate_words(mm_h: float, lang: str) -> str:
 
 def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en: Dict[str, str], now: pd.Timestamp,
                   lang: str, observed_storm: bool = False, fog_now_sectors: Optional[Set[str]] = None,
-                  vis_from_dust=None) -> List[Dict]:
-    """df needs TS (hourly timestamps), Station, Sector and the hazard columns."""
+                  vis_from_dust=None, min_chance: Optional[float] = None,
+                  withdrawn: Optional[List[Dict]] = None) -> List[Dict]:
+    """df needs TS (hourly timestamps), Station, Sector and the hazard columns.
+
+    A sector is warned only when the hazard's chance there is above min_chance (WARN_MIN_CHANCE by default);
+    fog already observed in the sector counts as certain. Sectors left out for a low chance are appended to
+    `withdrawn` (one entry per hazard), so the register can cancel a warning that was issued earlier."""
+    min_chance = WARN_MIN_CHANCE if min_chance is None else float(min_chance)
     out = []
     if df is None or df.empty or "TS" not in df:
         return out
@@ -129,7 +157,8 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
     for kind, (col, thr, lead, t_ar, t_en, icon) in HAZARDS.items():
         if col not in base:
             continue
-        areas, keys, starts, ends, peaks, rows = [], [], [], [], [], []
+        areas, keys, starts, ends, peaks, rows, chances = [], [], [], [], [], [], []
+        low_keys, low_starts, low_ends, low_chances = [], [], [], []
         now_flag = False
         for sector in sector_map:
             part = base[base["Sector"] == sector]
@@ -144,14 +173,27 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
             if kind == "storm" and start.hour < 11 and not observed_storm:
                 continue                      # convection rarely starts before late morning
             w = part[(part["TS"] >= start) & (part["TS"] <= last)]
+            s_peak = float(series.loc[start:last].max())
+            seen = bool(kind == "fog" and fog_now_sectors and sector in fog_now_sectors and start <= now)
+            ch = chance_of(kind, w, s_peak)
+            if ch is not None and ch <= min_chance and not seen:
+                low_keys.append(sector)
+                low_starts.append(start)
+                low_ends.append(last + pd.Timedelta(hours=1))
+                low_chances.append(ch)
+                continue                      # chance too low: no warning for this sector
             areas.append(sector if lang == "ar" else sector_en.get(sector, sector))
             keys.append(sector)
             starts.append(start)
             ends.append(last + pd.Timedelta(hours=1))
-            peaks.append(float(series.loc[start:last].max()))
+            peaks.append(s_peak)
             rows.append(w)
-            if kind == "fog" and fog_now_sectors and sector in fog_now_sectors and start <= now:
+            chances.append(100.0 if seen else ch)
+            if seen:
                 now_flag = True
+        if low_keys and withdrawn is not None:
+            withdrawn.append({"kind": kind, "keys": low_keys, "start": min(low_starts), "end": max(low_ends),
+                              "chance": int(round(max(low_chances))), "min_chance": min_chance})
         if not areas:
             continue
         w = pd.concat(rows)
@@ -200,7 +242,7 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
         wt = _wind_text(w, lang)
         if wt and kind != "fog":
             details.insert(0 if kind == "wind" else len(details), wt)
-        real_col = {"fog": "Fog Real", "storm": "Storm Real", "rain": "Rain Real", "dust": "Dust Real"}.get(kind)
+        real_col = REAL_COL.get(kind)
         if real_col and real_col in w and w[real_col].notna().any():
             pr = int(round(float(w[real_col].max())))
             details.append((f"الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو {pr}٪") if ar
@@ -209,6 +251,8 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
         out.append({"kind": kind, "icon": icon, "title": t_ar if ar else t_en, "level": level, "areas": areas, "keys": keys,
                     "start": start, "end": end, "now": start <= now or now_flag, "observed": now_flag,
                     "period": period_text(start, end, now, lang), "details": details,
+                    "chance": (int(round(max(c for c in chances if c is not None)))
+                               if any(c is not None for c in chances) else None),
                     "advice": ADVICE[kind][0 if ar else 1]})
     return out
 

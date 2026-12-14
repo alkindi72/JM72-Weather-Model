@@ -13,7 +13,8 @@ measurable characteristics, status). Nothing from the AI lab or the admin pages 
 
 Each item's id is the warning's month, type and serial number plus its update count, so a reader
 notifies once when a warning is issued and once more for each real update (level raised, period
-extended, new areas), never for the hourly "still in force" refresh.
+extended, new areas), once if it is cancelled before its end (for example when its chance falls to the
+issue line or below), and never for the hourly "still in force" refresh.
 
 Standard library only, so the feed job needs no installs:
     python warn_feed.py --archive <folder with YYYY-MM.json files> --out <folder for the feed files>
@@ -96,7 +97,10 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
         areas = [_gulf(a) for a in r.get("areas", [])]
         details = [_gulf(d) for d in r.get("details", [])]
         name = f"{r.get('title', 'تحذير')} ({r['serial']})"
-        title = f"{'تحديث: ' if updates else ''}{LEVEL_ICON.get(level, '')} {name}، المستوى {LEVEL_AR.get(level, level)}: {'، '.join(areas)}".strip()
+        # a warning cancelled before its end gets its own item, so readers are told once that it was cancelled
+        cancelled = status == "cancelled" and bool(r.get("cancelled_at"))
+        prefix = "إلغاء: " if cancelled else ("تحديث: " if updates else "")
+        title = f"{prefix}{LEVEL_ICON.get(level, '')} {name}، المستوى {LEVEL_AR.get(level, level)}: {'، '.join(areas)}".strip()
         lines = [
             f"{name}",
             f"المستوى: {LEVEL_AR.get(level, level)}",
@@ -107,19 +111,33 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
         if details:
             lines.append("الخصائص:")
             lines += [f"• {d}" for d in details]
-        lines.append(f"الحالة: {STATUS_AR.get(status, status)}")
+        lines.append(f"الحالة: {'أُلغي' if cancelled else STATUS_AR.get(status, status)}")
+        if cancelled:
+            try:
+                lines.append(f"وقت الإلغاء: {_ar_time(_dt(r['cancelled_at']))}")
+            except ValueError:
+                pass
+        if r.get("cancel_reason") == "low_chance":
+            pr, line = r.get("chance"), r.get("min_chance")
+            lines.append("سبب الإلغاء: انخفض الاحتمال الفعلي لحدوثها" + (f" إلى نحو {pr}٪" if pr is not None else "")
+                         + (f"، وهو لا يتجاوز حد إصدار التحذير ({line:g}٪)" if line is not None else ""))
         if updates:
             lines.append(f"عدد التحديثات: {updates}")
+        try:
+            published = _dt(r["cancelled_at"]) if cancelled else (updated if updates else issued)
+        except ValueError:
+            published = updated if updates else issued
         items.append({
-            "id": f"71wm-{r.get('month', start.strftime('%Y-%m'))}-{r['kind']}-{r['serial']}-u{updates}",
+            "id": f"71wm-{r.get('month', start.strftime('%Y-%m'))}-{r['kind']}-{r['serial']}-u{updates}" + ("-x" if cancelled else ""),
             "title": title,
             "text": "\n".join(lines),
-            "published": updated if updates else issued,
+            "published": published,
             "url": site_url.rstrip("/") + "/?p=control",
             "data": {"kind": r["kind"], "serial": r["serial"], "month": r.get("month"), "level": level,
                      "level_name": LEVEL_AR.get(level), "areas": areas, "start": start.isoformat(),
                      "end": end.isoformat(), "issued": issued.isoformat(), "status": status,
-                     "updates": updates, "details": details},
+                     "updates": updates, "details": details,
+                     "cancel_reason": r.get("cancel_reason"), "chance": r.get("chance")},
         })
     items.sort(key=lambda i: i["published"], reverse=True)
     return items[:MAX_ITEMS]

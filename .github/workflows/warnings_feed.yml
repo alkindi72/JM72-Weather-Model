@@ -1,0 +1,66 @@
+name: 71wm Warnings feed (RSS / JSON)
+
+# Builds the public warnings feed from the monthly register on the warnings-archive branch and keeps it
+# on that same branch, so it never triggers a redeploy of the site:
+#   https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml
+#   https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.json
+# Only published warnings go into the feed (see warn_feed.py). A commit is made only when the feed changes.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_run:
+    workflows: ['71wm Warnings register (hourly visit)']
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: warnings-feed
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the feed builder
+        uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: warn_feed.py
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the warnings register
+        uses: actions/checkout@v4
+        with:
+          ref: warnings-archive
+          path: archive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build the feed
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://jm72-weather-model.onrender.com' }}
+        run: python src/warn_feed.py --archive archive/warnings --out archive/feed
+
+      - name: Publish the feed on the warnings-archive branch
+        working-directory: archive
+        run: |
+          if [ -z "$(git status --porcelain feed)" ]; then
+            echo "Feed unchanged"; exit 0
+          fi
+          git config user.name "71wm-bot"
+          git config user.email "71wm-bot@users.noreply.github.com"
+          git add feed
+          git commit -m "Update warnings feed"
+          # the site may write the register meanwhile (other files): replay this commit on top
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin warnings-archive && git push origin HEAD:warnings-archive && exit 0
+            echo "push attempt $i failed, retrying"; sleep $((i * 5))
+          done
+          exit 1

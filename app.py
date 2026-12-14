@@ -33,6 +33,7 @@ import dashboard_ai
 import terrain_ai
 import warnings_ai
 import warn_archive
+import forecast_feed
 import om_guard
 import lab_physics
 import lab_views
@@ -1607,6 +1608,15 @@ except Exception:
     if os.getenv("DEBUG_WARN"):
         raise
 alerts = [warnings_ai.to_text(w, lang) for w in warn_cards]
+
+# Public forecast file (forecast/latest.json on the warnings-archive branch): once per 3-hour slot, written in the
+# background from the table above, so it adds no Open-Meteo request and the page never waits for GitHub.
+try:
+    forecast_feed.maybe_publish(df, base, cycle, STATIONS, warn_archive.default_store,
+                                names_ar=STATION_AR, visibility=dustlib.visibility_km)
+except Exception:
+    if os.getenv("DEBUG_WARN"):
+        raise
 
 @st.cache_data(ttl=600, show_spinner=False)
 def fetch_nowcast() -> Tuple[bool, Any]:

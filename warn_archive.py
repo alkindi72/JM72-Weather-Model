@@ -200,6 +200,29 @@ class GitHubStore:
         if w.status_code in (200, 201):
             TOKEN_STATE["published"] = exp
 
+    def put_file(self, path: str, text: str, message: str, tries: int = 3) -> bool:
+        """Create or replace one file on the archive branch (used by forecast_feed.py). Needs the token."""
+        if not self.token:
+            return False
+        url = self._url(path)
+        content = base64.b64encode(text.encode("utf-8")).decode()
+        for _ in range(tries):
+            r = self._read_get(url, params={"ref": self.branch}, timeout=20)
+            sha = r.json().get("sha") if r.status_code == 200 else None
+            body = {"message": message, "branch": self.branch, "content": content}
+            if sha:
+                body["sha"] = sha
+            w = self._put(url, headers=self._h(), json=body, timeout=40)
+            self._note(w)
+            if w.status_code in (200, 201):
+                return True
+            if w.status_code in (401, 403):       # token expired, revoked or without write permission
+                return False
+            if w.status_code == 404 or (w.status_code == 422 and "branch" in (w.text or "").lower()):
+                self._ensure_branch()
+            # 409/422: the file changed meanwhile, read its new sha and try again
+        return False
+
     def months(self) -> List[str]:
         r = self._read_get(self._url("warnings"), params={"ref": self.branch}, timeout=20)
         if r.status_code != 200:

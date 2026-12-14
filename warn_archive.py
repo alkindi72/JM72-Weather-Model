@@ -33,6 +33,14 @@ STATUS_EN = {"active": "In force", "ended": "Ended", "cancelled": "Ended early"}
 LEVEL_AR = {1: "أصفر", 2: "برتقالي", 3: "أحمر"}
 LEVEL_EN = {1: "Yellow", 2: "Orange", 3: "Red"}
 
+# What the site learned about WARN_ARCHIVE_TOKEN from GitHub's answers, for this server process:
+#   expires: GitHub's "GitHub-Authentication-Token-Expiration" header (set on tokens with an expiry date)
+#   error:   set when GitHub refused the token (expired, revoked or missing the Contents permission)
+# The expiry date is also saved once on the warnings-archive branch (status/token.json), where the daily
+# token-check workflow reads it and fails two weeks before the token expires.
+TOKEN_STATE: Dict[str, Optional[str]] = {"expires": None, "error": None, "error_at": None, "published": None}
+TOKEN_STATUS_PATH = "status/token.json"
+
 
 def month_key(ts: pd.Timestamp) -> str:
     return f"{ts.year}-{ts.month:02d}"
@@ -90,17 +98,42 @@ class GitHubStore:
         self._get, self._put, self._post = get or requests.get, put or requests.put, post or requests.post
         self.durable = True
 
-    def _h(self) -> Dict[str, str]:
+    def _h(self, auth: bool = True) -> Dict[str, str]:
         h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-        if self.token:
+        if self.token and auth:
             h["Authorization"] = f"Bearer {self.token}"
         return h
+
+    def _note(self, r) -> None:
+        """Remember the token's expiry date and any refusal of the token."""
+        if not self.token:
+            return
+        exp = (getattr(r, "headers", None) or {}).get("GitHub-Authentication-Token-Expiration")
+        if exp:
+            TOKEN_STATE["expires"] = exp
+        if r.status_code == 401:
+            TOKEN_STATE["error"] = "401"
+            TOKEN_STATE["error_at"] = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC")
+        elif r.status_code == 403 and "permission" in (getattr(r, "text", "") or "").lower():
+            TOKEN_STATE["error"] = "403"
+            TOKEN_STATE["error_at"] = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC")
+        elif r.status_code in (200, 201) and TOKEN_STATE["error"] == "401":
+            TOKEN_STATE["error"] = None
+
+    def _read_get(self, url: str, **kw):
+        """GET with the token; if GitHub refuses the token (401), read again without it. The repository is
+        public, so the register stays readable (and warnings keep their numbers) after the token expires."""
+        r = self._get(url, headers=self._h(), **kw)
+        self._note(r)
+        if r.status_code == 401 and self.token:
+            r = self._get(url, headers=self._h(auth=False), **kw)
+        return r
 
     def _url(self, path: str) -> str:
         return f"https://api.github.com/repos/{self.repo}/contents/{path}"
 
     def read(self, ym: str) -> Tuple[Optional[Dict], Optional[str]]:
-        r = self._get(self._url(f"warnings/{ym}.json"), headers=self._h(), params={"ref": self.branch}, timeout=20)
+        r = self._read_get(self._url(f"warnings/{ym}.json"), params={"ref": self.branch}, timeout=20)
         if r.status_code == 404:
             return None, None
         if r.status_code != 200:
@@ -130,16 +163,63 @@ class GitHubStore:
         if token:
             body["sha"] = token
         r = self._put(self._url(f"warnings/{ym}.json"), headers=self._h(), json=body, timeout=25)
+        self._note(r)
+        if r.status_code in (401, 403):           # token expired, revoked or without write permission
+            return False
         if r.status_code == 404 or (r.status_code == 422 and "branch" in r.text.lower()):
             self._ensure_branch()
             r = self._put(self._url(f"warnings/{ym}.json"), headers=self._h(), json=body, timeout=25)
+            self._note(r)
         return r.status_code in (200, 201)        # 409/422 = changed meanwhile: caller re-reads and retries
 
+    def publish_token_status(self) -> None:
+        """Save the token's expiry date on the archive branch once (and again only when it changes)."""
+        exp = TOKEN_STATE["expires"]
+        if not (self.token and exp) or TOKEN_STATE["published"] == exp:
+            return
+        url = self._url(TOKEN_STATUS_PATH)
+        r = self._read_get(url, params={"ref": self.branch}, timeout=20)
+        sha = None
+        if r.status_code == 200:
+            js = r.json()
+            sha = js.get("sha")
+            try:
+                if json.loads(base64.b64decode(js["content"]).decode("utf-8")).get("token_expires") == exp:
+                    TOKEN_STATE["published"] = exp
+                    return
+            except Exception:
+                pass
+        doc = {"token_expires": exp, "seen_at": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "note": "Expiry date of WARN_ARCHIVE_TOKEN, as GitHub reported it to the site. Read by token_check.yml."}
+        body = {"message": "Warnings register token status", "branch": self.branch,
+                "content": base64.b64encode(json.dumps(doc, indent=1).encode("utf-8")).decode()}
+        if sha:
+            body["sha"] = sha
+        w = self._put(url, headers=self._h(), json=body, timeout=25)
+        self._note(w)
+        if w.status_code in (200, 201):
+            TOKEN_STATE["published"] = exp
+
     def months(self) -> List[str]:
-        r = self._get(self._url("warnings"), headers=self._h(), params={"ref": self.branch}, timeout=20)
+        r = self._read_get(self._url("warnings"), params={"ref": self.branch}, timeout=20)
         if r.status_code != 200:
             return []
         return sorted((x["name"][:-5] for x in r.json() if x.get("name", "").endswith(".json")), reverse=True)
+
+
+def token_status(now: Optional[pd.Timestamp] = None) -> Dict[str, Optional[object]]:
+    """Expiry date and days left of WARN_ARCHIVE_TOKEN as GitHub last reported it, and any refusal."""
+    now = now if now is not None else pd.Timestamp.now(tz="UTC")
+    exp = TOKEN_STATE["expires"]
+    days = None
+    if exp:
+        try:
+            t = pd.Timestamp(exp.replace(" UTC", "+00:00"))
+            t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+            days = int((t - now).total_seconds() // 86400)
+        except Exception:
+            days = None
+    return {"expires": exp, "days_left": days, "error": TOKEN_STATE["error"], "error_at": TOKEN_STATE["error_at"]}
 
 
 def default_store():
@@ -247,6 +327,19 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
 def sync(store, cards: List[Dict], now: pd.Timestamp, tries: int = 4, withdrawn: Optional[List[Dict]] = None) -> Dict:
     """Read-modify-write with optimistic locking. Returns the current month's register."""
     ym = month_key(now)
+    doc: Dict = new_doc(ym)
+    try:
+        doc = _sync(store, cards, now, tries, withdrawn, ym)
+    finally:
+        if hasattr(store, "publish_token_status"):
+            try:
+                store.publish_token_status()
+            except Exception:
+                pass
+    return doc
+
+
+def _sync(store, cards: List[Dict], now: pd.Timestamp, tries: int, withdrawn: Optional[List[Dict]], ym: str) -> Dict:
     doc: Dict = new_doc(ym)
     for _ in range(tries):
         doc, tok = store.read(ym)

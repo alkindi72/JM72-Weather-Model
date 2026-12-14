@@ -4342,6 +4342,18 @@ if _PAGE == "lab" and lab_gate():
         if not warn_archive.default_store().durable:
             st.warning(tr("ملاحظة للمسؤول: السجل محفوظ مؤقتاً على الخادم. أضف WARN_ARCHIVE_TOKEN في Render ليُحفظ دائماً في المستودع.",
                           "Admin note: the register is only kept on the server. Add WARN_ARCHIVE_TOKEN on Render to keep it permanently in the repository."))
+        else:
+            _tk = warn_archive.token_status()
+            if _tk["error"]:
+                st.error(tr(f"ملاحظة للمسؤول: GitHub رفض رمز WARN_ARCHIVE_TOKEN (منذ {_tk['error_at']}). السجل يُقرأ ولا تُحفظ فيه التحذيرات الجديدة. "
+                            "جدّد الرمز في GitHub وضعه في Render.",
+                            f"Admin note: GitHub refused WARN_ARCHIVE_TOKEN (since {_tk['error_at']}). The register is read but new warnings are not saved. "
+                            "Renew the token on GitHub and put it on Render."))
+            elif _tk["days_left"] is not None and _tk["days_left"] <= 14:
+                st.warning(tr(f"ملاحظة للمسؤول: رمز WARN_ARCHIVE_TOKEN ينتهي بعد {_tk['days_left']} يوم ({_tk['expires']}). جدّده قبلها.",
+                              f"Admin note: WARN_ARCHIVE_TOKEN expires in {_tk['days_left']} days ({_tk['expires']}). Renew it before then."))
+            elif _tk["expires"]:
+                st.caption(tr(f"رمز حفظ السجل صالح لين {_tk['expires']}.", f"Register token valid until {_tk['expires']}."))
 
     # ===================== Model race =====================
     if _LAB == "race":

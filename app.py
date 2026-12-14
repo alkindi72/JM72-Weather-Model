@@ -33,6 +33,7 @@ import dashboard_ai
 import terrain_ai
 import warnings_ai
 import warn_archive
+import om_guard
 import lab_physics
 import lab_views
 import calibrate
@@ -674,7 +675,9 @@ def om_params(params: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def om_get(url: str, params: Dict[str, Any], timeout: int = 20):
-    return requests.get(url, params=om_params(params), timeout=timeout)
+    """Every Open-Meteo request goes through om_guard: counted against the daily limit, and answered with the
+    last good data when Open-Meteo refuses (limit reached) or does not answer."""
+    return om_guard.get(url, om_params(params), timeout=timeout)
 
 
 def utc_now() -> datetime:
@@ -682,7 +685,10 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+# 3 h: the models behind it update every 3 to 6 h, and the cycle key below refreshes it when a new run is out.
+# This request is the heaviest the site makes (about 1,000 Open-Meteo calls by weight), so it is not repeated
+# every 30 minutes; the first hours are still corrected by the live METAR observations.
+@st.cache_data(ttl=3 * 3600, show_spinner=False)
 def fetch_live(stations: Dict[str, Dict], cycle: str) -> Tuple[bool, Any]:
     """Fetch ECMWF, GFS, ICON separately via commercial API and return per-station model data."""
     models = ("ecmwf_ifs", "gfs_seamless", "icon_seamless")
@@ -917,7 +923,7 @@ def fetch_previous_runs(model: str, days: int = 46) -> Tuple[bool, Any]:
     hourly = ",".join(f"{v}_previous_day{d}" for d in learner.LEADS for v in ("temperature_2m", "dew_point_2m", "wind_speed_10m"))
     for model_id in ([model, "ecmwf_ifs025"] if model == "ecmwf_ifs" else [model]):
         try:
-            r = requests.get("https://previous-runs-api.open-meteo.com/v1/forecast", params={
+            r = om_guard.get("https://previous-runs-api.open-meteo.com/v1/forecast", params={
                 "latitude": lats, "longitude": lons, "hourly": hourly, "models": model_id,
                 "past_days": days, "forecast_days": 1, "timezone": "GMT",
             }, timeout=90)
@@ -989,7 +995,7 @@ def fetch_ensemble_rain(cycle: str) -> Dict[str, pd.DataFrame]:
     sites = dustlib.SITES
     for model_id in ("ecmwf_ifs025", "ecmwf_ifs025_ensemble"):
         try:
-            r = requests.get("https://ensemble-api.open-meteo.com/v1/ensemble", params={
+            r = om_guard.get("https://ensemble-api.open-meteo.com/v1/ensemble", params={
                 "latitude": ",".join(str(v[0]) for v in sites.values()),
                 "longitude": ",".join(str(v[1]) for v in sites.values()),
                 "hourly": "precipitation", "models": model_id, "forecast_days": 5, "timezone": "Asia/Dubai",
@@ -4056,7 +4062,7 @@ def fetch_lab_previous(model: str) -> Tuple[bool, Any]:
     lats, lons = _lab_points()
     hourly = ",".join(f"{v}_previous_day1" for v in model_lab.VARS.values())
     try:
-        r = requests.get("https://previous-runs-api.open-meteo.com/v1/forecast", params={
+        r = om_guard.get("https://previous-runs-api.open-meteo.com/v1/forecast", params={
             "latitude": lats, "longitude": lons, "hourly": hourly, "models": model,
             "past_days": 31, "forecast_days": 1, "timezone": "GMT",
         }, timeout=60)
@@ -4268,6 +4274,30 @@ if _PAGE == "lab" and lab_gate():
         st.markdown(f"<div class='sec-title' style='margin-top:22px'><span>🗂️</span>{tr('سجل التحذيرات الشهري', 'Monthly warnings register')}</div>"
                     f"<div class='sec-sub'>{tr('كل تحذير يُرقَّم حسب نوعه ويبدأ الترقيم من جديد أول كل شهر، ويُحفظ هنا ببدايته ونهايته وخصائصه وكل تحديثاته. يمكنك تحميل سجل أي شهر.', 'Every warning is numbered by type, restarting each month, and kept here with its start, end, characteristics and updates. Download any month.')}</div>",
                     unsafe_allow_html=True)
+
+        _omu = om_guard.usage()
+        _om_today = _omu["today"]
+        with st.expander(tr("📡 استهلاك Open-Meteo (للمسؤول)", "📡 Open-Meteo usage (admin)"), expanded=bool(_omu["paused"])):
+            _w = float(_om_today.get("weight", 0))
+            _k1, _k2, _k3 = st.columns(3)
+            _k1.metric(tr("طلبات اليوم بالوزن", "Weighted calls today"), f"{_w:,.0f}",
+                       help=tr("كما يحسبها Open-Meteo: كل نقطة طلب، وأكثر من 10 متغيرات يضاعف الوزن. يُعدّ من آخر تشغيل للخادم.",
+                               "As Open-Meteo counts them: each point is a call, more than 10 variables multiplies it. Counted since the server last started."))
+            _k2.metric(tr("هذه الساعة", "This hour"), f"{_omu['this_hour']:,.0f}")
+            _k3.metric(tr("رفض أو تعذر", "Refused or failed"), f"{int(_om_today.get('refused', 0) + _om_today.get('errors', 0))}")
+            if not OM_KEY:
+                st.progress(min(1.0, _w / _omu["daily_limit"]),
+                            text=tr(f"من حد الخطة المجانية ({_omu['daily_limit']:,} باليوم، و5,000 بالساعة)",
+                                    f"of the free plan limit ({_omu['daily_limit']:,} a day, 5,000 an hour)"))
+            else:
+                st.caption(tr("المفتاح التجاري مضاف، فالحد اليومي للخطة المجانية لا ينطبق.",
+                              "The commercial key is set, so the free plan's daily limit does not apply."))
+            if _omu["paused"]:
+                st.error(tr(f"Open-Meteo رفض الطلبات لبلوغ الحد ({_omu['last_refusal']}). الموقع يعرض آخر بيانات محفوظة حتى يُسمح من جديد.",
+                            f"Open-Meteo refused requests (limit reached, {_omu['last_refusal']}). The site shows the last saved data until it is allowed again."))
+            elif _om_today.get("served_saved"):
+                st.warning(tr(f"اليوم عُرضت آخر بيانات محفوظة {int(_om_today['served_saved'])} مرة بدل بيانات جديدة لأن Open-Meteo رفض أو لم يرد.",
+                              f"Today the last saved data was shown {int(_om_today['served_saved'])} times because Open-Meteo refused or did not answer."))
 
         @st.cache_data(ttl=300, show_spinner=False)
         def _reg_months() -> List[str]:

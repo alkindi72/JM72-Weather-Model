@@ -22,6 +22,7 @@ import pandas as pd
 
 EPISODE_GAP_H = 3          # a warning that comes back within 3 h of the previous end is the same episode
 CANCEL_AFTER_H = 2         # a warning that vanished before its end and stayed away 2 h is closed early
+                           # (one withdrawn because its chance fell to the issue line or below is closed at once)
 TOUCH_EVERY_H = 1          # "last seen" is refreshed at most hourly, to keep writes rare
 KIND_AR = {"fog": "تحذير ضباب", "storm": "تحذير عواصف رعدية", "rain": "تحذير أمطار", "dust": "تحذير غبار",
            "wind": "تحذير رياح نشطة", "sea": "تحذير اضطراب بحر", "now": "تنبيه حدوث"}
@@ -161,9 +162,25 @@ def _same_episode(rec: Dict, card: Dict) -> bool:
             and _ts(card["start"]) <= _ts(rec["end"]) + pd.Timedelta(hours=EPISODE_GAP_H))
 
 
-def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[List[Dict]] = None) -> bool:
-    """Update the month's register with the warnings in force now. Returns True when something changed."""
+def _withdraw_keys(rec: Dict, drop: List[str]) -> bool:
+    """Take areas whose chance fell too low off a warning that stays in force elsewhere."""
+    drop = [k for k in drop if k in rec["keys"]]
+    if not drop or len(drop) >= len(rec["keys"]):
+        return False
+    if len(rec["areas"]) == len(rec["keys"]):      # areas follow keys one to one: remove the same entries
+        rec["areas"] = [a for k, a in zip(rec["keys"], rec["areas"]) if k not in drop]
+    rec["keys"] = [k for k in rec["keys"] if k not in drop]
+    return True
+
+
+def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[List[Dict]] = None,
+          withdrawn: Optional[List[Dict]] = None) -> bool:
+    """Update the month's register with the warnings in force now. Returns True when something changed.
+
+    withdrawn: hazards and areas the site left out because their chance is at or below the issue line
+    (warnings_ai.WARN_MIN_CHANCE). A warning still in force there is cancelled at once (or loses those areas)."""
     changed = False
+    withdrawn = [x for x in (withdrawn or []) if x.get("kind") in KIND_AR and x.get("keys")]
     recs = doc["warnings"]
     for c in carried or []:                     # episodes still running from last month keep their number
         if not any(r.get("from_month") == c["month"] and r["serial"] == c["serial"] and r["kind"] == c["kind"] for r in recs):
@@ -197,6 +214,9 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
                 upd = True
             if _ts(c["end"]) > _ts(rec["end"]):
                 rec["end"], upd = _ts(c["end"]).isoformat(), True
+            for x in withdrawn:
+                if _same_episode(rec, x) and _withdraw_keys(rec, [k for k in x["keys"] if k not in c["keys"]]):
+                    upd = True
             if upd:
                 rec["updates"] = rec.get("updates", 0) + 1
                 rec["details"] = list(c.get("details_ar") or c["details"])
@@ -209,14 +229,22 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
     for r in active:
         if id(r) in matched:
             continue
+        low = next((x for x in withdrawn if _same_episode(r, x)), None)
         if now >= _ts(r["end"]):
             r["status"], changed = "ended", True
+        elif low is not None:                    # its chance fell to the issue line or below: cancel now
+            r["status"], changed = "cancelled", True
+            if now > _ts(r["start"]):            # already running: it ends now; not yet begun: its period is kept
+                r["end"] = now.isoformat()
+            r["cancelled_at"], r["cancel_reason"] = now.isoformat(), "low_chance"
+            r["chance"], r["min_chance"] = low.get("chance"), low.get("min_chance")
         elif now - _ts(r["last_seen"]) >= pd.Timedelta(hours=CANCEL_AFTER_H):
             r["status"], r["end"], changed = "cancelled", _ts(r["last_seen"]).isoformat(), True
+            r["cancelled_at"] = now.isoformat()
     return changed
 
 
-def sync(store, cards: List[Dict], now: pd.Timestamp, tries: int = 4) -> Dict:
+def sync(store, cards: List[Dict], now: pd.Timestamp, tries: int = 4, withdrawn: Optional[List[Dict]] = None) -> Dict:
     """Read-modify-write with optimistic locking. Returns the current month's register."""
     ym = month_key(now)
     doc: Dict = new_doc(ym)
@@ -227,7 +255,7 @@ def sync(store, cards: List[Dict], now: pd.Timestamp, tries: int = 4) -> Dict:
         if not doc["warnings"] and not doc["counters"]:      # first write of the month: continue running episodes
             prev, _t = store.read(prev_month_key(now))
             carried = [r for r in (prev or {}).get("warnings", []) if r["status"] == "active" and not r.get("from_month")]
-        if not merge(doc, cards, now, carried):
+        if not merge(doc, cards, now, carried, withdrawn):
             return doc
         if store.write(ym, doc, tok):
             return doc
@@ -245,6 +273,16 @@ def serial_for(card: Dict, doc: Dict) -> Optional[int]:
 # ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
+def _low_note(r: Dict, ar: bool) -> str:
+    """' (أُلغي لانخفاض الاحتمال إلى نحو 10٪)' for a warning withdrawn by the chance rule, else ''."""
+    if r.get("cancel_reason") != "low_chance":
+        return ""
+    pr = r.get("chance")
+    if ar:
+        return " (أُلغي لانخفاض الاحتمال" + (f" إلى نحو {pr}٪" if pr is not None else "") + ")"
+    return " (withdrawn: low chance" + (f", about {pr}%" if pr is not None else "") + ")"
+
+
 def to_frame(doc: Dict, lang: str = "ar") -> pd.DataFrame:
     ar = lang == "ar"
     rows = []
@@ -259,7 +297,7 @@ def to_frame(doc: Dict, lang: str = "ar") -> pd.DataFrame:
             ("النهاية" if ar else "End"): _ts(r["end"]).strftime("%Y-%m-%d %H:%M"),
             ("الإصدار" if ar else "Issued"): _ts(r["issued"]).strftime("%Y-%m-%d %H:%M"),
             ("التحديثات" if ar else "Updates"): r.get("updates", 0),
-            ("الحالة" if ar else "Status"): (STATUS_AR if ar else STATUS_EN).get(r["status"], r["status"]),
+            ("الحالة" if ar else "Status"): (STATUS_AR if ar else STATUS_EN).get(r["status"], r["status"]) + _low_note(r, ar),
             ("الخصائص" if ar else "Characteristics"): " | ".join(r.get("details", [])),
         })
     return pd.DataFrame(rows)

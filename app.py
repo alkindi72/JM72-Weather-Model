@@ -1546,6 +1546,8 @@ def sea_points_data() -> Dict[str, Dict[str, list]]:
 
 _now_w = pd.Timestamp(uae_now).floor("h")
 warn_cards: List[Dict[str, Any]] = []
+_fog_now: set = set()
+_withdrawn_w: List[Dict[str, Any]] = []   # warnings left out because their chance is too low (for the register)
 if not df.empty:
     try:
         _ts_w = dict(zip(timeline_str, timeline))
@@ -1553,10 +1555,12 @@ if not df.empty:
         _icao_sector = {"OMAL": "العين", "OMAA": "أبوظبي", "OMDB": "دبي", "OMFJ": "الساحل الشرقي", "OMSJ": "الشارقة وعجمان وأم القيوين",
                         "OMRK": "رأس الخيمة", "OMDW": "دبي"}
         _fog_now = {_icao_sector[c] for c in observed_fog_stations() if c in _icao_sector}
+        # only warnings whose calibrated chance is above warnings_ai.WARN_MIN_CHANCE are issued
         warn_cards = warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, lang, observed_storm=has_observed_storm(),
-                                               fog_now_sectors=_fog_now, vis_from_dust=dustlib.visibility_km)
+                                               fog_now_sectors=_fog_now, vis_from_dust=dustlib.visibility_km,
+                                               withdrawn=_withdrawn_w)
     except Exception as _exc:
-        warn_cards = []
+        warn_cards, _withdrawn_w = [], []
         if os.getenv("DEBUG_WARN"):
             raise
 try:
@@ -1568,18 +1572,27 @@ warn_cards.sort(key=lambda w: (-w["level"], w["start"]))
 
 @st.cache_data(ttl=600, show_spinner=False)
 def warn_register(sig: str, now_iso: str) -> Dict[str, Any]:
-    """Monthly register: assigns the serial numbers and archives every warning (GitHub branch when a token is set)."""
-    cards_ = json.loads(sig)
-    return warn_archive.sync(warn_archive.default_store(), cards_, pd.Timestamp(now_iso))
+    """Monthly register: assigns the serial numbers and archives every warning (GitHub branch when a token is set).
+    Warnings whose chance fell to the issue line or below come as "withdrawn" and are cancelled in the register."""
+    sig_ = json.loads(sig)
+    return warn_archive.sync(warn_archive.default_store(), sig_["cards"], pd.Timestamp(now_iso),
+                             withdrawn=sig_.get("withdrawn") or [])
 
 
 try:   # the register is kept in Arabic whatever the visitor's language; numbers match through language-free keys
-    _cards_ar = warn_cards if lang == "ar" else (
-        warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar", vis_from_dust=dustlib.visibility_km)
-        + warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar")) if not df.empty else warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar")
-    _sig = json.dumps([{"kind": c["kind"], "level": c["level"], "keys": c.get("keys", []), "areas": c["areas"],
-                        "start": pd.Timestamp(c["start"]).isoformat(), "end": pd.Timestamp(c["end"]).isoformat(),
-                        "details": c["details"]} for c in _cards_ar if c.get("keys")], ensure_ascii=False, sort_keys=True)
+    _withdrawn: List[Dict[str, Any]] = _withdrawn_w if lang == "ar" else []
+    _cards_ar = warn_cards if lang == "ar" else ((warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar", observed_storm=has_observed_storm(),
+                                            fog_now_sectors=_fog_now, vis_from_dust=dustlib.visibility_km,
+                                            withdrawn=_withdrawn)
+                  + warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
+                 if not df.empty else warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
+    _sig = json.dumps({"cards": [{"kind": c["kind"], "level": c["level"], "keys": c.get("keys", []), "areas": c["areas"],
+                                  "start": pd.Timestamp(c["start"]).isoformat(), "end": pd.Timestamp(c["end"]).isoformat(),
+                                  "details": c["details"]} for c in _cards_ar if c.get("keys")],
+                       "withdrawn": [{"kind": x["kind"], "keys": x["keys"], "start": pd.Timestamp(x["start"]).isoformat(),
+                                      "end": pd.Timestamp(x["end"]).isoformat(), "chance": x.get("chance"),
+                                      "min_chance": x.get("min_chance")} for x in _withdrawn]},
+                      ensure_ascii=False, sort_keys=True)
     _reg = warn_register(_sig, _now_w.isoformat())
     for c in warn_cards:
         if c.get("keys"):

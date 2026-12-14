@@ -1,0 +1,41 @@
+name: 71wm Keep-alive and uptime check (Render)
+
+# Render's free plan puts the site to sleep after 15 minutes with no visitors. Asleep, the first visitor waits
+# about a minute, every cached forecast is lost (so it is fetched again from Open-Meteo on waking) and files kept
+# on the server are erased. This opens the site's light health page every 5 minutes so it stays awake.
+# It doubles as an uptime check: a run fails when the site does not answer after three tries.
+#
+# Trade-off: an always-awake free service uses about 720-744 of the 750 free hours Render gives each workspace a
+# month. If another free service runs in the same Render workspace, the hours can run out before month end and
+# Render then suspends every free service until the 1st. To stop it, set the repository variable KEEP_ALIVE to off
+# (Settings → Secrets and variables → Actions → Variables). GitHub may delay scheduled runs at busy times.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  ping:
+    if: vars.KEEP_ALIVE != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Open the site's health page
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://jm72-weather-model.onrender.com' }}
+        run: |
+          url="${SITE_URL%/}/_stcore/health"
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 100 "$url" || echo 000)
+            echo "attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 20
+          done
+          echo "::error::71wm did not answer its health check after 3 tries (last HTTP $code)"
+          exit 1

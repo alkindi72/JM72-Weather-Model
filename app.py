@@ -43,7 +43,7 @@ import home_views
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
-st.set_page_config(page_title="71wm AI Weather Model", page_icon="🌩️", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="71WM AI Weather Model", page_icon="🌩️", layout="wide", initial_sidebar_state="collapsed")
 
 
 # Charts are fixed on phones (no zoom box that empties the chart). Installed once per server process from its own
@@ -1202,7 +1202,7 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
     return ok, (None if ok else live), pd.DataFrame(rows)
 
 
-with st.spinner("يجمع 71wm القراءات حسب آخر دورة نموذج..."):
+with st.spinner("يجمع 71WM القراءات حسب آخر دورة نموذج..."):
     ok, live, df = build_frame(cycle, base)
 df = df.copy()
 if not df.empty:
@@ -1936,7 +1936,7 @@ if _PAGE == "control":
                 body = tr("تشير النماذج إلى حالة جوية لافتة خلال الساعات الثماني والأربعين القادمة: " + "؛ ".join(parts) + ".",
                           "Models point to a notable weather situation over the next 48 hours: " + "; ".join(parts) + ".")
                 st.markdown(f"<div class='cc-alert sit'><div class='hd'>🛰️ {tr('تقرير حالة جوية', 'Weather situation report')}</div>"
-                            f"<p>{body}</p><div class='nt'>{tr('تقدير آلي من 71wm. التحذيرات الرسمية يصدرها المركز الوطني للأرصاد.', 'Automated 71wm estimate. Official warnings are issued by the National Center of Meteorology.')}</div></div>",
+                            f"<p>{body}</p><div class='nt'>{tr('تقدير آلي من 71WM. التحذيرات الرسمية يصدرها المركز الوطني للأرصاد.', 'Automated 71WM estimate. Official warnings are issued by the National Center of Meteorology.')}</div></div>",
                             unsafe_allow_html=True)
 
     # ---------------- living sky (cinematic, data-driven hero) ----------------
@@ -2337,7 +2337,7 @@ if _PAGE == "forecast":
         conf_color = forecast_ai.CONF_COLOR[ai["conf_level"]]
         st.markdown(
             f"""<div class='ai-card' dir='{side}'>
-  <div class='ai-top'><span class='ai-tag'>✨ {tr('قراءة 71wm الذكية', '71wm smart read')}</span>
+  <div class='ai-top'><span class='ai-tag'>✨ {tr('قراءة 71WM الذكية', '71WM smart read')}</span>
   <span class='ai-conf' style='background:{conf_color}'>{tr('الثقة', 'Confidence')}: {ai['conf_label']}</span></div>
   <p class='ai-head'>{ai['headline']}</p>
   <ul>{bullets}</ul>
@@ -3086,9 +3086,9 @@ if _PAGE == "bulletin":
     else:
         st.warning(tr("لا تتوفر بيانات النماذج لإعداد النشرة الآن.", "Model data is not available to prepare the bulletin."))
     st.caption(tr(
-        "نشرة آلية استرشادية تُعدّها منصة 71wm من مخرجات النماذج العددية، وليست صادرة عن المركز الوطني للأرصاد. "
+        "نشرة آلية استرشادية تُعدّها منصة 71WM من مخرجات النماذج العددية، وليست صادرة عن المركز الوطني للأرصاد. "
         "حالة البحر وفق مقياس المنظمة العالمية للأرصاد الجوية، وارتفاع الموج بالقدم. الصغرى هي أدنى حرارة ليلة اليوم وحتى صباح اليوم التالي.",
-        "An automated guidance bulletin prepared by 71wm from numerical model output; it is not issued by the National Center of Meteorology. "
+        "An automated guidance bulletin prepared by 71WM from numerical model output; it is not issued by the National Center of Meteorology. "
         "Sea state follows the WMO scale, wave heights in feet. Minimum is the lowest temperature from that night to the next morning.",
     ))
 
@@ -3302,7 +3302,7 @@ if _PAGE == "enso":
         f"<div class='sec-sub'>{tr('النينيو وثنائي القطب في المحيط الهندي وحرارة بحارنا والأعاصير، وما تعنيه للإمارات بالأرقام.', 'El Niño, the Indian Ocean Dipole, our seas and cyclones — and what they mean for the UAE, in numbers.')}</div>",
         unsafe_allow_html=True,
     )
-    with st.spinner(tr("يجمع 71wm بيانات المحيطات...", "71wm is gathering ocean data...")):
+    with st.spinner(tr("يجمع 71WM بيانات المحيطات...", "71WM is gathering ocean data...")):
         ok_r, roni = fetch_enso_index("roni")
         ok_o, oni_df = fetch_enso_index("oni")
         ok_w, weekly = fetch_weekly_nino()
@@ -3390,7 +3390,7 @@ if _PAGE == "enso":
     AI_CTX["ocean"] = read["headline"] + "\n" + "\n".join(read["bullets"])
     st.markdown(
         f"""<div class='ai-card' dir='{side}'>
-  <div class='ai-top'><span class='ai-tag'>✨ {tr('القراءة العلمية لـ 71wm', '71wm scientific read')}</span>
+  <div class='ai-top'><span class='ai-tag'>✨ {tr('القراءة العلمية لـ 71WM', '71WM scientific read')}</span>
   <span class='ai-conf' style='background:{ecolor}'>{label} {strength}</span></div>
   <p class='ai-head'>{read['headline']}</p>
   <ul>{''.join(f'<li>{b}</li>' for b in read['bullets'])}</ul>
@@ -3482,8 +3482,8 @@ if _PAGE == "enso":
                 )
                 yrs = ("، " if lang == "ar" else ", ").join(str(y) for y in fc["analog_years"])
                 st.caption(tr(
-                    f"توقع إحصائي من 71wm بطريقة التماثل التاريخي: أقرب {len(fc['analog_years'])} مسارات ماضية للمؤشر في الوقت نفسه من السنة (السنوات: {yrs})، وما تلاها. للتوقع الرسمي راجع مركز التنبؤ المناخي الأمريكي والمنظمة العالمية للأرصاد الجوية.",
-                    f"71wm statistical outlook by historical analogs: the {len(fc['analog_years'])} past index paths most like today at the same time of year (years: {yrs}) and what followed. For the official outlook see NOAA CPC and the WMO.",
+                    f"توقع إحصائي من 71WM بطريقة التماثل التاريخي: أقرب {len(fc['analog_years'])} مسارات ماضية للمؤشر في الوقت نفسه من السنة (السنوات: {yrs})، وما تلاها. للتوقع الرسمي راجع مركز التنبؤ المناخي الأمريكي والمنظمة العالمية للأرصاد الجوية.",
+                    f"71WM statistical outlook by historical analogs: the {len(fc['analog_years'])} past index paths most like today at the same time of year (years: {yrs}) and what followed. For the official outlook see NOAA CPC and the WMO.",
                 ))
     with t_hist:
         if not enso.empty:
@@ -3740,17 +3740,17 @@ if _PAGE == "enso":
     with st.expander(tr("📖 المصادر والمنهجية", "📖 Sources and method")):
         st.markdown(tr(
             "- **مؤشر النينيو**: المؤشر النسبي RONI من مركز التنبؤ المناخي الأمريكي، وهو المعتمد رسمياً منذ فبراير 2026، مع المؤشر التقليدي ONI احتياطياً. القراءات الأسبوعية لمناطق نينيو الأربع من الملف wksst9120.\n"
-            "- **ثنائي القطب الهندي**: السلسلة الشهرية من NOAA PSL (HadISST)، وقيمة يومية آنية يحسبها 71wm من OISST بالفرق بين غرب المحيط الهندي وشرقه.\n"
+            "- **ثنائي القطب الهندي**: السلسلة الشهرية من NOAA PSL (HadISST)، وقيمة يومية آنية يحسبها 71WM من OISST بالفرق بين غرب المحيط الهندي وشرقه.\n"
             "- **حرارة البحار والخريطة**: NOAA OISST v2.1 (النسخة الأولية) عبر ERDDAP، وتتأخر نحو 3 أيام. الشذوذ مقارنة بمعدل 1971–2000.\n"
             "- **الأعاصير**: نظام GDACS العالمي للإنذار من الكوارث (بيانات JTWC).\n"
             "- **رابط الإمارات**: أمطار CHIRPS v2 الشهرية (مقاييس مع أقمار صناعية) منذ 1981، واحتياطياً ERA5، والأرقام القياسية اليومية من ملف سجلات الدولة في المشروع.\n"
-            "- **التوقع**: طريقة التماثل التاريخي من 71wm (إحصائية بسيطة)، وليست بديلاً عن التوقعات الديناميكية الرسمية.",
+            "- **التوقع**: طريقة التماثل التاريخي من 71WM (إحصائية بسيطة)، وليست بديلاً عن التوقعات الديناميكية الرسمية.",
             "- **ENSO index**: NOAA CPC Relative ONI (RONI), official since February 2026, with the traditional ONI as fallback. Weekly readings for the four Niño regions from wksst9120.\n"
-            "- **Indian Ocean Dipole**: monthly series from NOAA PSL (HadISST), plus a live daily value 71wm computes from OISST (west minus east Indian Ocean).\n"
+            "- **Indian Ocean Dipole**: monthly series from NOAA PSL (HadISST), plus a live daily value 71WM computes from OISST (west minus east Indian Ocean).\n"
             "- **Sea temperatures and map**: NOAA OISST v2.1 (preliminary) via ERDDAP, about 3 days behind. Anomalies vs 1971–2000.\n"
             "- **Cyclones**: GDACS global disaster alert system (JTWC data).\n"
             "- **UAE link**: ERA5 rainfall at six points since 1980 and the daily records file in this project.\n"
-            "- **Outlook**: 71wm historical-analog method (simple statistics), not a substitute for official dynamical forecasts.",
+            "- **Outlook**: 71WM historical-analog method (simple statistics), not a substitute for official dynamical forecasts.",
         ))
 
 
@@ -4117,7 +4117,7 @@ if _PAGE == "lab" and lab_gate():
         _prof, _real = terrain_profiles()
         st.markdown(
             f"<div class='sec-title'><span>⛰️</span>{tr('محرك التضاريس المحلية', 'Local terrain engine')}</div>"
-            f"<div class='sec-sub'>{tr('لا ترى النماذج العالمية جبال الحجر وجبهة نسيم البحر والأحواض الضبابية بدقة كافية، لذا يحسب 71wm بصمة تضاريسية لكل نقطة ويدمجها مع حالة الغلاف الجوي.', 'Global models do not resolve the Hajar, the sea-breeze front or fog basins well, so 71wm builds a terrain fingerprint for every point and combines it with the atmosphere.')}</div>",
+            f"<div class='sec-sub'>{tr('لا ترى النماذج العالمية جبال الحجر وجبهة نسيم البحر والأحواض الضبابية بدقة كافية، لذا يحسب 71WM بصمة تضاريسية لكل نقطة ويدمجها مع حالة الغلاف الجوي.', 'Global models do not resolve the Hajar, the sea-breeze front or fog basins well, so 71WM builds a terrain fingerprint for every point and combines it with the atmosphere.')}</div>",
             unsafe_allow_html=True)
         st.markdown(
             f"<div class='ai-card'>{'✅ ' + tr('الارتفاعات من بيانات حقيقية (Terrain Tiles on AWS / SRTM بإذن هيئة المسح الجيولوجي الأمريكية).', 'Elevations from real data (Terrain Tiles on AWS / SRTM courtesy of USGS).') if _real else '⚠️ ' + tr('تعذر تحميل بيانات الارتفاع الآن، فالبصمة محسوبة من الجغرافيا التقريبية وارتفاعات المحطات المعروفة.', 'Elevation data could not load now; fingerprints use approximate geography and known station heights.')}</div>",
@@ -4381,7 +4381,7 @@ if _PAGE == "lab" and lab_gate():
             board = ""
             for i, r in enumerate(rows):
                 if r["model"] == "71wm":
-                    name, kind, colr, cls = tr("توقع 71wm ذاتي التعلم", "71wm self-learning"), tr("🧠 تعلّم آلي", "🧠 Machine learning"), "#d4af37", " lb-71"
+                    name, kind, colr, cls = tr("توقع 71WM ذاتي التعلم", "71WM self-learning"), tr("🧠 تعلّم آلي", "🧠 Machine learning"), "#d4af37", " lb-71"
                 else:
                     name, k, colr = model_lab.MODELS[r["model"]]
                     kind, cls = (tr("🤖 ذكاء اصطناعي", "🤖 AI model"), " lb-ai") if k == "ai" else (tr("⚙️ فيزيائي", "⚙️ Physics"), "")
@@ -4393,15 +4393,15 @@ if _PAGE == "lab" and lab_gate():
                 )
             st.markdown(f"<div class='lb' dir='{side}'>{board}</div>", unsafe_allow_html=True)
             st.caption(tr(
-                f"متوسط الخطأ المطلق في توقع {var_pick} قبل 24 ساعة، مقارنةً بالرصد الفعلي في الساعات 00 و06 و12 و18 بالتوقيت العالمي. الأقصر أفضل. صف 71wm محسوب على أيام لم يتعلم منها.",
-                f"Mean absolute error of the 24-hour {var_pick.lower()} forecast against observations at 00, 06, 12 and 18 UTC. Shorter is better. The 71wm row is scored on days it did not train on.",
+                f"متوسط الخطأ المطلق في توقع {var_pick} قبل 24 ساعة، مقارنةً بالرصد الفعلي في الساعات 00 و06 و12 و18 بالتوقيت العالمي. الأقصر أفضل. صف 71WM محسوب على أيام لم يتعلم منها.",
+                f"Mean absolute error of the 24-hour {var_pick.lower()} forecast against observations at 00, 06, 12 and 18 UTC. Shorter is better. The 71WM row is scored on days it did not train on.",
             ))
             dm = model_lab.daily_mae(p_v, models_ok)
             if not wf_v.empty:
                 dm["71wm"] = (wf_v["blend"] - wf_v["obs"]).abs().groupby(wf_v["time"].dt.normalize()).mean()
             fig = go.Figure()
             for col in dm.columns:
-                label, _, colr = model_lab.MODELS.get(col, (tr("توقع 71wm", "71wm"), "", "#d4af37"))
+                label, _, colr = model_lab.MODELS.get(col, (tr("توقع 71WM", "71WM"), "", "#d4af37"))
                 fig.add_trace(go.Scatter(x=dm.index, y=dm[col], name=label, mode="lines+markers",
                                          line=dict(color=colr, width=4 if col == "71wm" else 2, dash="solid" if col in ("71wm", "ecmwf_aifs025_single") else "dot")))
             fig.update_layout(height=380, margin=dict(l=8, r=8, t=10, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
@@ -4439,8 +4439,8 @@ if _PAGE == "lab" and lab_gate():
                     f"<b style='color:{colr}'>{wv * 100:.0f}%</b><span>{tr('تصحيح', 'correction')} <bdi>{-b.get(m, 0):+.1f}°</bdi></span></div>",
                     unsafe_allow_html=True,
                 )
-            st.caption(tr("وزن كل نموذج في توقع 71wm لهذا المطار، تعلّمه من آخر 14 يوماً، مع التصحيح الذي يُطبّق على انحيازه.",
-                          "Each model's weight in the 71wm forecast for this airport, learned from the last 14 days, and the bias correction applied."))
+            st.caption(tr("وزن كل نموذج في توقع 71WM لهذا المطار، تعلّمه من آخر 14 يوماً، مع التصحيح الذي يُطبّق على انحيازه.",
+                          "Each model's weight in the 71WM forecast for this airport, learned from the last 14 days, and the bias correction applied."))
             fig = go.Figure()
             for m, d in now_fc.items():
                 part = d[d["station"] == ap]
@@ -4449,7 +4449,7 @@ if _PAGE == "lab" and lab_gate():
                                          line=dict(color=colr, width=1.6, dash="dot")))
             bp = blend[blend["station"] == ap] if not blend.empty else pd.DataFrame()
             if not bp.empty:
-                fig.add_trace(go.Scatter(x=bp["time"] + pd.Timedelta(hours=4), y=bp["blend"], name=tr("توقع 71wm ذاتي التعلم", "71wm self-learning"),
+                fig.add_trace(go.Scatter(x=bp["time"] + pd.Timedelta(hours=4), y=bp["blend"], name=tr("توقع 71WM ذاتي التعلم", "71WM self-learning"),
                                          mode="lines", line=dict(color="#d4af37", width=5)))
             recent_obs = lab_obs[(lab_obs["station"] == ap) & (lab_obs["time"] >= lab_obs["time"].max() - pd.Timedelta(hours=36))] if ok_obs else pd.DataFrame()
             if not recent_obs.empty:
@@ -4464,22 +4464,22 @@ if _PAGE == "lab" and lab_gate():
                 nxt = bp[(bp["time"] + pd.Timedelta(hours=4)).dt.normalize() == pd.Timestamp(uae_now).normalize() + pd.Timedelta(days=1)]
                 if not nxt.empty:
                     st.markdown(
-                        f"<div class='bl-box' dir='{side}'><p>🧠 <b>{tr('توقع 71wm للغد في', '71wm forecast for tomorrow at')} {names_lab[ap]}:</b> "
+                        f"<div class='bl-box' dir='{side}'><p>🧠 <b>{tr('توقع 71WM للغد في', '71WM forecast for tomorrow at')} {names_lab[ap]}:</b> "
                         f"{tr('العظمى', 'max')} <b>{nxt['blend'].max():.1f}°</b> · {tr('الصغرى', 'min')} <b>{nxt['blend'].min():.1f}°</b></p></div>",
                         unsafe_allow_html=True,
                     )
-        with st.expander(tr("كيف يتعلم توقع 71wm؟", "How does the 71wm forecast learn?")):
+        with st.expander(tr("كيف يتعلم توقع 71WM؟", "How does the 71WM forecast learn?")):
             st.markdown(tr(
                 "1. **الحَكَم**: تقارير METAR الفعلية لثمانية مطارات من أرشيف Iowa Environmental Mesonet.\n"
                 "2. **المتسابقون**: ما توقعه كل نموذج قبل 24 ساعة من وقت الرصد (Open-Meteo Previous Runs API): نموذج الذكاء الاصطناعي AIFS من المركز الأوروبي، ونماذجه الفيزيائية IFS، وGFS الأمريكي، وICON الألماني.\n"
                 "3. **المقارنة** في الساعات 00 و06 و12 و18 بالتوقيت العالمي، لأن AIFS يصدر كل 6 ساعات، فتكون المقارنة عادلة.\n"
                 "4. **التعلم**: لكل مطار يُحسب انحياز كل نموذج خلال آخر 14 يوماً ويُصحَّح، ثم يُعطى وزناً يتناسب عكسياً مع مربع خطئه بعد التصحيح، مع تقريب الأوزان قليلاً نحو التساوي حتى لا يسيطر نموذج بسبب أسبوع محظوظ.\n"
-                "5. **الاختبار العادل**: يُقيَّم توقع 71wm في كل يوم بأوزان تعلمها من الأيام السابقة فقط، فلا يرى اليوم الذي يُختبر عليه.",
+                "5. **الاختبار العادل**: يُقيَّم توقع 71WM في كل يوم بأوزان تعلمها من الأيام السابقة فقط، فلا يرى اليوم الذي يُختبر عليه.",
                 "1. **Referee**: actual METAR reports at eight airports from the Iowa Environmental Mesonet archive.\n"
                 "2. **Contestants**: what each model predicted 24 h before the observation (Open-Meteo Previous Runs API): ECMWF's AI model AIFS, ECMWF IFS, NOAA GFS and DWD ICON.\n"
                 "3. **Comparison** at 00, 06, 12 and 18 UTC, since AIFS is 6-hourly, to keep it fair.\n"
                 "4. **Learning**: for each airport, each model's bias over the last 14 days is removed, then it is weighted by the inverse of its squared error, nudged slightly towards equal weights so one lucky week does not dominate.\n"
-                "5. **Fair test**: each day's 71wm forecast uses weights learned only from earlier days, so it never sees the day it is scored on.",
+                "5. **Fair test**: each day's 71WM forecast uses weights learned only from earlier days, so it never sees the day it is scored on.",
             ))
 
     # ===================== Learning engine =====================
@@ -4507,7 +4507,7 @@ if _PAGE == "lab" and lab_gate():
                         f"<div class='eng-nums'><span><small>{tr('أفضل نموذج منفرد', 'Best single model')}</small>"
                         f"<b><bdi>{r['best_raw']:.2f}</bdi>{unit}</b><em>{model_lab.MODELS.get(r['best_raw_model'], (r['best_raw_model'],))[0] if r['best_raw_model'] in model_lab.MODELS else r['best_raw_model']}</em></span>"
                         f"<span class='arrow'>←</span>"
-                        f"<span><small>{tr('توقع 71wm المتعلّم', '71wm learned')}</small><b style='color:{'#15803d' if good else '#b45309'}'><bdi>{r['learned']:.2f}</bdi>{unit}</b>"
+                        f"<span><small>{tr('توقع 71WM المتعلّم', '71WM learned')}</small><b style='color:{'#15803d' if good else '#b45309'}'><bdi>{r['learned']:.2f}</bdi>{unit}</b>"
                         f"<em>{r['method']}</em></span></div>"
                         f"<div class='eng-gain' style='background:{'#dcfce7' if good else '#fef3c7'}'>"
                         f"{tr('تحسّن الدقة', 'Accuracy gain')} <b><bdi>{r['gain']:+.0f}%</bdi></b></div></div>"
@@ -4748,7 +4748,7 @@ body{{font-family:'Tajawal',system-ui,sans-serif;background:transparent}}
     <h1>{tr('بوابة الثقافة الجوية', 'Weather Knowledge Portal')}</h1>
     <p>{tr('تعلّم الطقس كما يحدث الآن فوق الإمارات: موسوعة تفاعلية، ومختبر متحرك، وتقويم الدرور، ومعلّم ذكي.',
            'Learn weather as it happens over the UAE: an interactive encyclopedia, an animated lab, the Durur calendar and an AI tutor.')}</p>
-    <span class="badge"><i></i>{tr('مرتبطة بالتنبؤ الحي لـ 71wm', 'Linked to the live 71wm forecast')}</span>
+    <span class="badge"><i></i>{tr('مرتبطة بالتنبؤ الحي لـ 71WM', 'Linked to the live 71WM forecast')}</span>
   </div>
   <div class="chips">{_chips_html}</div>
 </div>
@@ -4993,7 +4993,7 @@ show(0);
             go_ = st.button(tr("✨ اشرحها لي", "✨ Explain it"), key=f"exp_{key}", use_container_width=True)
         if go_:
             ctx = (f"الظاهرة: {it['ar']} ({it['en']})\nالتعريف: {it['def_ar']}\nالآلية: {it['how_ar']}\nفي الإمارات: {it['uae_ar']}\n"
-                   + (f"الحالة الحية من تنبؤ 71wm: {live['text']}\n" if live else "")
+                   + (f"الحالة الحية من تنبؤ 71WM: {live['text']}\n" if live else "")
                    + f"التاريخ: {uae_now:%Y-%m-%d}، {_dur['title']}")
             q = (f"اشرح ظاهرة «{it['ar']}» لمستوى «{level}»." if _ar
                  else f"Explain “{it['en']}” for the level “{level}”. Answer in English.")
@@ -5021,7 +5021,7 @@ show(0);
                                      ("enc", tr("📖 الموسوعة", "📖 Encyclopedia")), ("lab", tr("🧪 مختبر الطقس الذكي", "🧪 Smart weather lab")),
                                      ("dur", tr("🌟 تقويم الدرور", "🌟 Durur calendar")), ("rec", tr("📅 في مثل هذا اليوم", "📅 On this day")),
                                      ("quiz", tr("🧠 اختبر معلوماتك", "🧠 Daily quiz")), ("ask", tr("🎓 اسأل المعلّم", "🎓 Ask the tutor")),
-                                     ("ask71", tr("💬 اسأل 71wm", "💬 Ask 71wm"))], "day")
+                                     ("ask71", tr("💬 اسأل 71WM", "💬 Ask 71WM"))], "day")
 
     # ---------------- story mode: full-screen auto-playing slides ----------------
     if _CPAGE == "story":
@@ -5042,7 +5042,7 @@ show(0);
             intro_lines.append(f"📡 {_esc(top_s['text'])}")
         slides.append(
             "<div class='sl intro'><div class='glow'></div><div class='in'>"
-            f"<div class='kick'>71wm · {tr('قصة الطقس اليوم', 'Today’s weather story')}</div>"
+            f"<div class='kick'>71WM · {tr('قصة الطقس اليوم', 'Today’s weather story')}</div>"
             f"<h1>{tr('ست ظواهر، دقيقة واحدة', 'Six phenomena, one minute')}</h1>"
             + "".join(f"<p style='animation-delay:{0.4 + i * 0.3:.1f}s'>{_esc(x) if i < 2 else x}</p>" for i, x in enumerate(intro_lines))
             + f"<div class='hint'>{tr('اضغط على الجانبين للتنقل، واضغط مطولاً للإيقاف', 'Tap the sides to navigate, hold to pause')}</div></div></div>")
@@ -5370,11 +5370,11 @@ box-shadow:0 18px 40px rgba(2,6,23,.35);text-align:{_align}'>
             if not fut.empty and stn in set(fut["Station"]):
                 d_ = fut[fut["Station"] == stn]
                 if sim == "fog":
-                    real_line = tr(f"أعلى احتمال ضباب يتوقعه محرك 71wm في {station_label(stn)} خلال 36 ساعة: <b>{d_['Fog Probability'].max():.0f}٪</b>.",
-                                   f"The 71wm engine's highest fog chance for {station_label(stn)} in 36 h: <b>{d_['Fog Probability'].max():.0f}%</b>.")
+                    real_line = tr(f"أعلى احتمال ضباب يتوقعه محرك 71WM في {station_label(stn)} خلال 36 ساعة: <b>{d_['Fog Probability'].max():.0f}٪</b>.",
+                                   f"The 71WM engine's highest fog chance for {station_label(stn)} in 36 h: <b>{d_['Fog Probability'].max():.0f}%</b>.")
                 elif sim == "storm":
-                    real_line = tr(f"أعلى احتمال عواصف رعدية يتوقعه محرك 71wm في {station_label(stn)}: <b>{d_['Storm Probability'].max():.0f}٪</b>، وأعلى CAPE في النماذج <b>{d_['CAPE'].max():,.0f}</b> جول/كغ.",
-                                   f"The 71wm engine's highest thunderstorm chance for {station_label(stn)}: <b>{d_['Storm Probability'].max():.0f}%</b>; highest model CAPE <b>{d_['CAPE'].max():,.0f}</b> J/kg.")
+                    real_line = tr(f"أعلى احتمال عواصف رعدية يتوقعه محرك 71WM في {station_label(stn)}: <b>{d_['Storm Probability'].max():.0f}٪</b>، وأعلى CAPE في النماذج <b>{d_['CAPE'].max():,.0f}</b> جول/كغ.",
+                                   f"The 71WM engine's highest thunderstorm chance for {station_label(stn)}: <b>{d_['Storm Probability'].max():.0f}%</b>; highest model CAPE <b>{d_['CAPE'].max():,.0f}</b> J/kg.")
                 elif sim == "dust":
                     real_line = tr(f"أعلى مؤشر لإثارة الغبار في {station_label(stn)}: <b>{d_['Shamal Index'].max():.0f}</b> من 100، وأقوى رياح متوقعة <b>{d_['Wind'].max():.0f}</b> كم/س.",
                                    f"Highest dust-raising index for {station_label(stn)}: <b>{d_['Shamal Index'].max():.0f}</b>/100; strongest forecast wind <b>{d_['Wind'].max():.0f}</b> km/h.")
@@ -5526,8 +5526,8 @@ h3{{margin:0 0 10px;color:#0f172a;font-size:20px}}
 <script>document.querySelectorAll('.cnt').forEach(e=>{{const t=+e.dataset.v;let s=null;
  function f(ts){{if(!s)s=ts;const p=Math.min(1,(ts-s)/1400);e.textContent=(t*(1-Math.pow(1-p,3))).toFixed(1);if(p<1)requestAnimationFrame(f);}}
  requestAnimationFrame(f);}});</script></body></html>""", height=330)
-            st.caption(tr("المصدر: الأرشيف المناخي السنوي للمركز الوطني للأرصاد حتى ديسمبر 2025؛ المقارنة مع أعلى/أدنى حرارة في تنبؤ 71wm لكل محطات اليوم.",
-                          "Source: NCM yearly climate almanac to Dec 2025; compared with the highest/lowest 71wm forecast temperature across stations today."))
+            st.caption(tr("المصدر: الأرشيف المناخي السنوي للمركز الوطني للأرصاد حتى ديسمبر 2025؛ المقارنة مع أعلى/أدنى حرارة في تنبؤ 71WM لكل محطات اليوم.",
+                          "Source: NCM yearly climate almanac to Dec 2025; compared with the highest/lowest 71WM forecast temperature across stations today."))
 
     # ---------------- quiz ----------------
     if _CPAGE == "quiz":
@@ -5585,7 +5585,7 @@ h3{{margin:0 0 10px;color:#0f172a;font-size:20px}}
                                  label_visibility="collapsed")
             use_llm = st.toggle(tr("إجابة محادثة بالذكاء الاصطناعي (Claude)", "Conversational answer (Claude)"),
                                 value=bool(api_key), disabled=not api_key)
-            sent = st.form_submit_button(tr("اسأل 71wm", "Ask 71wm"), use_container_width=True)
+            sent = st.form_submit_button(tr("اسأل 71WM", "Ask 71WM"), use_container_width=True)
         question = (q_in.strip() if sent and q_in else "") or st.session_state.pop("ask_pending", "")
         history = st.session_state.setdefault("ask_history", [])
         if question:

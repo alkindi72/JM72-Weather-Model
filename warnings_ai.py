@@ -48,6 +48,9 @@ SEA_POINTS = {
     "oman_off": ("عرض بحر عُمان", "Sea of Oman offshore", 25.00, 57.20),
 }
 SEA_MIN_M = 1.2          # 4 ft: moderate to rough
+# marine warnings are published up to 12 hours ahead (land hazards keep their own lead in HAZARDS): fishermen
+# and boat owners decide on the evening before, and sea state changes more slowly than the land hazards
+SEA_LEAD_H = 12
 ADVICE = {
     "fog": ("خفّف السرعة، واستخدم الأنوار المنخفضة، واترك مسافة أمان كافية، وتجنّب التجاوز.",
             "Slow down, use dipped headlights, keep a safe distance and do not overtake."),
@@ -257,7 +260,7 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
     return out
 
 
-def sea_warnings(points: Dict[str, Dict], now: pd.Timestamp, lang: str, lead_h: int = 6) -> List[Dict]:
+def sea_warnings(points: Dict[str, Dict], now: pd.Timestamp, lang: str, lead_h: int = SEA_LEAD_H) -> List[Dict]:
     """points: key -> {"time": [...], "wave": [...], "wave_dir": [...], "period": [...], "wind": [...], "gust": [...], "wind_dir": [...]}"""
     ar = lang == "ar"
     out = []

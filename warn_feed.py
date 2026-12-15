@@ -147,9 +147,9 @@ def to_rss(items: List[Dict], now: datetime, site_url: str = SITE_URL, feed_base
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
            "<channel>",
-           "<title>تحذيرات 71wm للطقس في الإمارات</title>",
+           "<title>تحذيرات 71WM للطقس في الإمارات</title>",
            f"<link>{escape(site_url)}</link>",
-           "<description>التحذيرات الجوية المنشورة على موقع 71wm: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>",
+           "<description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>",
            "<language>ar</language>",
            f"<lastBuildDate>{format_datetime(now)}</lastBuildDate>",
            "<ttl>15</ttl>",
@@ -170,7 +170,7 @@ def to_rss(items: List[Dict], now: datetime, site_url: str = SITE_URL, feed_base
 def to_json_feed(items: List[Dict], site_url: str = SITE_URL, feed_base: str = FEED_BASE) -> str:
     feed = {
         "version": "https://jsonfeed.org/version/1.1",
-        "title": "تحذيرات 71wm للطقس في الإمارات",
+        "title": "تحذيرات 71WM للطقس في الإمارات",
         "home_page_url": site_url,
         "feed_url": f"{feed_base}/warnings.json",
         "language": "ar",

@@ -240,12 +240,12 @@ def lab_summary(sc: pd.DataFrame, blend_mae: Optional[float], lang: str) -> Dict
         gain = (best["mae"] - blend_mae) / best["mae"] * 100 if best["mae"] else 0
         if gain > 0:
             bullets.append(
-                f"توقع 71wm ذاتي التعلم يخفض الخطأ إلى {blend_mae:.2f}°، أي أدق من أفضل نموذج منفرد بنحو {gain:.0f}٪ في اختبار على أيام لم يتعلم منها."
-                if ar else f"The self-learning 71wm forecast cuts the error to {blend_mae:.2f}° — {gain:.0f}% better than the best single model on days it did not train on."
+                f"توقع 71WM ذاتي التعلم يخفض الخطأ إلى {blend_mae:.2f}°، أي أدق من أفضل نموذج منفرد بنحو {gain:.0f}٪ في اختبار على أيام لم يتعلم منها."
+                if ar else f"The self-learning 71WM forecast cuts the error to {blend_mae:.2f}° — {gain:.0f}% better than the best single model on days it did not train on."
             )
         else:
             bullets.append(
-                f"توقع 71wm ذاتي التعلم بمتوسط خطأ {blend_mae:.2f}°، قريب من أفضل نموذج ({best['mae']:.2f}°)، ويحتاج إلى أيام أكثر ليتفوق."
-                if ar else f"The self-learning 71wm forecast averages {blend_mae:.2f}°, close to the best model ({best['mae']:.2f}°); it needs more days to pull ahead."
+                f"توقع 71WM ذاتي التعلم بمتوسط خطأ {blend_mae:.2f}°، قريب من أفضل نموذج ({best['mae']:.2f}°)، ويحتاج إلى أيام أكثر ليتفوق."
+                if ar else f"The self-learning 71WM forecast averages {blend_mae:.2f}°, close to the best model ({best['mae']:.2f}°); it needs more days to pull ahead."
             )
     return {"headline": head, "bullets": bullets}

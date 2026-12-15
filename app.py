@@ -1902,7 +1902,7 @@ if _PAGE == "control":
                     + "".join(warnings_ai.card_html(w_, lang) for w_ in warn_cards) + "</div>", unsafe_allow_html=True)
     else:
         st.markdown(f"<div class='cc-alert ok'><div class='hd' style='font-size:15px'><span class='cc-ping'></span>"
-                    f"{tr('لا تحذيرات ضمن مهلة النشر (6 ساعات للغبار والرياح والمطر والبحر، و3 ساعات للعواصف والضباب).', 'No warnings inside the lead window (6 h for dust, wind, rain and sea; 3 h for storms and fog).')}</div></div>",
+                    f"{tr('لا تحذيرات ضمن مهلة النشر (12 ساعة للبحر، و6 ساعات للغبار والرياح والمطر، و3 ساعات للعواصف والضباب).', 'No warnings inside the lead window (12 h for sea; 6 h for dust, wind and rain; 3 h for storms and fog).')}</div></div>",
                     unsafe_allow_html=True)
 
     if not df.empty and "Storm Probability" in df.columns:

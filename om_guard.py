@@ -32,6 +32,7 @@ from requests.structures import CaseInsensitiveDict
 MAX_AGE_H = 12               # oldest answer served in place of a refused one
 MAX_ENTRIES = 120            # answers kept in memory (oldest dropped first)
 MAX_BYTES = 25_000_000       # a single answer larger than this is not kept
+MAX_TOTAL_BYTES = 60_000_000  # all kept answers together (Render's free instance has 512 MB in all)
 COOLDOWN_S = 600             # pause after a 429 without Retry-After
 FREE_DAILY_LIMIT = 10_000    # Open-Meteo free tier, for the admin gauge
 
@@ -119,10 +120,16 @@ def _keep(key: Tuple, r: requests.Response) -> None:
         return
     headers = {"Content-Type": r.headers.get("Content-Type", "application/json")}
     with _lock:
-        _good[key] = (time.time(), content, headers)
+        now = time.time()
+        _good[key] = (now, content, headers)
         _good.move_to_end(key)
-        while len(_good) > MAX_ENTRIES:
-            _good.popitem(last=False)
+        # answers too old to be served are dropped, then the oldest go until count and size fit
+        for k in [k for k, v in _good.items() if now - v[0] > MAX_AGE_H * 3600]:
+            del _good[k]
+        total = sum(len(v[1]) for v in _good.values())
+        while _good and (len(_good) > MAX_ENTRIES or total > MAX_TOTAL_BYTES):
+            _, old = _good.popitem(last=False)
+            total -= len(old[1])
 
 
 def _refused(code: int) -> requests.Response:
@@ -186,5 +193,7 @@ def usage() -> Dict[str, Any]:
     with _lock:
         today = dict(_usage.get(day, {}))
         last_hour = _hours.get(hour, 0.0)
+        saved_n, saved_mb = len(_good), round(sum(len(v[1]) for v in _good.values()) / 1e6, 1)
     return {"day": day, "today": today, "this_hour": last_hour, "daily_limit": FREE_DAILY_LIMIT,
-            "paused": time.time() < _blocked_until, "last_refusal": _last_refusal, "saved_answers": len(_good)}
+            "paused": time.time() < _blocked_until, "last_refusal": _last_refusal, "saved_answers": saved_n,
+            "saved_mb": saved_mb}

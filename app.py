@@ -35,6 +35,7 @@ import warnings_ai
 import warn_archive
 import forecast_feed
 import om_guard
+import chart_touch
 import lab_physics
 import lab_views
 import calibrate
@@ -45,26 +46,9 @@ from streamlit_autorefresh import st_autorefresh
 st.set_page_config(page_title="71wm AI Weather Model", page_icon="🌩️", layout="wide", initial_sidebar_state="collapsed")
 
 
-_st_plotly_chart = st.plotly_chart
-
-
-def _touch_safe_chart(fig, *args, **kwargs):
-    """On phones a touch used to start a zoom box and the chart 'emptied'. Charts are now fixed (no zoom, no pan);
-    tapping still shows the values."""
-    try:
-        fig.update_layout(dragmode=False)
-        fig.update_xaxes(fixedrange=True)
-        fig.update_yaxes(fixedrange=True)
-    except Exception:
-        pass
-    cfg = dict(kwargs.pop("config", None) or {})
-    cfg.update({"scrollZoom": False, "doubleClick": False, "showTips": False})
-    cfg.setdefault("displayModeBar", False)
-    kwargs["config"] = cfg
-    return _st_plotly_chart(fig, *args, **kwargs)
-
-
-st.plotly_chart = _touch_safe_chart
+# Charts are fixed on phones (no zoom box that empties the chart). Installed once per server process from its own
+# module: a wrapper defined here would keep every rerun's whole page (forecast table included) in memory.
+chart_touch.install(st)
 
 st.markdown(
     """
@@ -1034,7 +1018,6 @@ def fetch_metar_latest() -> Dict[str, Tuple[float, pd.Timestamp]]:
         return {}
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_station_cams() -> Dict[str, Dict[str, float]]:
     """CAMS surface dust (µg/m³) at every forecast point, five days hourly: dust carried in from outside the UAE."""
@@ -1059,6 +1042,7 @@ def fetch_station_cams() -> Dict[str, Dict[str, float]]:
 _CAMS_RUN: Dict[str, Dict[str, float]] = {}
 
 
+@st.cache_data(ttl=1800, show_spinner=False)
 def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
     """Fetch the three models once and turn them into the station/time table.
 
@@ -1214,7 +1198,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "Why Kous": _why("kous", "alkous"), "Why Dust": _why("shamal", "shamal"),
                 })
 
-    return ok, live, pd.DataFrame(rows)
+    # the raw model answers stay in fetch_live's cache; only the finished table is kept here
+    return ok, (None if ok else live), pd.DataFrame(rows)
 
 
 with st.spinner("يجمع 71wm القراءات حسب آخر دورة نموذج..."):

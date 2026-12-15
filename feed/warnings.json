@@ -1,6 +1,6 @@
 {
  "version": "https://jsonfeed.org/version/1.1",
- "title": "تحذيرات 71wm للطقس في الإمارات",
+ "title": "تحذيرات 71WM للطقس في الإمارات",
  "home_page_url": "https://jm72-weather-model.onrender.com",
  "feed_url": "https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.json",
  "language": "ar",

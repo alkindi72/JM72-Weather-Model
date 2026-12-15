@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
 <channel>
-<title>تحذيرات 71wm للطقس في الإمارات</title>
+<title>تحذيرات 71WM للطقس في الإمارات</title>
 <link>https://jm72-weather-model.onrender.com</link>
-<description>التحذيرات الجوية المنشورة على موقع 71wm: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
+<description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Mon, 14 Dec 2026 18:37:51 +0400</lastBuildDate>
+<lastBuildDate>Tue, 15 Dec 2026 12:02:00 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
 <item>

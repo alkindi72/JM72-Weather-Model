@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
@@ -44,6 +45,21 @@ FOG_VIS_KM = 1.0          # below this, with no dust or haze group, the report i
 MAX_AGE_MIN = 90          # UAE airports report every 30 min; an older report is not "now"
 CLEARED_WITHIN_H = 3      # an area whose airports had fog this recently and are now clear is "cleared"
 LOOKBACK_H = 4            # how far back the site asks for reports (onset time and clearing)
+
+# Fog about to form ("likely"): the signs a forecaster watches for in the hours before radiation or advection fog.
+# All of them in the airport's latest report, outside an area already in fog or just cleared:
+#   dew-point depression PRE_DD_C or less (air almost saturated), wind PRE_WIND_KT or less (the layer is not mixed),
+#   local time from PRE_FROM_H in the evening to PRE_TO_H in the morning, and either visibility below PRE_VIS_KM
+#   in mist or moist haze, or a shallow, patchy or nearby fog group (MIFG, BCFG, PRFG, VCFG).
+# Al Bateen, 16 Dec 2026: 06:30 20/19 °C, calm, 4500 m HZ; 07:00 BCFG; fog below 1 km from 07:28.
+# calibrate.py measures how often these signs were followed by fog in the airport archive (fog_precursor).
+# FOG_PRECURSOR=0 on the server turns this warning off.
+PRE_DD_C = 1.0
+PRE_WIND_KT = 6
+PRE_VIS_KM = 5.0
+PRE_FROM_H, PRE_TO_H = 21, 9
+SHALLOW = ("MIFG", "BCFG", "PRFG", "VCFG")
+PRECURSOR_ON = os.getenv("FOG_PRECURSOR", "1").strip() != "0"
 
 _WX = re.compile(r"^(?:\+|-|VC|RE)?(?:MI|BC|PR|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)+$")
 _RVR = re.compile(r"^R\d{2}[LCR]?/([PM]?)(\d{4})(?:V[PM]?\d{4})?(?:FT)?[UDN]?$")
@@ -82,6 +98,34 @@ def is_fog(rec: Dict) -> bool:
     return not any(d in g for g in wx for d in DRY)
 
 
+def is_precursor(rec: Dict, local_hour: int) -> bool:
+    """The report shows the signs that usually come before fog (see PRE_* above), without being fog yet."""
+    if is_fog(rec):
+        return False
+    if not (local_hour >= PRE_FROM_H or local_hour <= PRE_TO_H):
+        return False
+    t, td, wind = rec.get("temp_c"), rec.get("dew_c"), rec.get("wind_kt")
+    if not isinstance(t, (int, float)) or not isinstance(td, (int, float)) or t - td > PRE_DD_C:
+        return False
+    if isinstance(wind, (int, float)) and wind > PRE_WIND_KT:
+        return False
+    wx = weather_groups(rec.get("raw") or "")
+    if any(d in g for g in wx for d in ("DU", "SA", "SS", "DS", "FU", "VA")):
+        return False                                   # dust or smoke, not water droplets
+    if any(g.lstrip("+-") in SHALLOW for g in wx):
+        return True
+    vis = rec.get("visibility_km")
+    return vis is not None and vis < PRE_VIS_KM
+
+
+def rh_pct(t: Optional[float], td: Optional[float]) -> Optional[int]:
+    if not isinstance(t, (int, float)) or not isinstance(td, (int, float)):
+        return None
+    import math
+    a, b = 17.625, 243.04
+    return int(round(min(100.0, 100 * math.exp(a * td / (b + td) - a * t / (b + t)))))
+
+
 def _local(rec: Dict) -> datetime:
     return datetime.fromtimestamp(int(rec["obs_utc"]), tz=UAE).replace(tzinfo=None)
 
@@ -106,13 +150,15 @@ def _summary(icao: str, rec: Dict, onset: Optional[Dict]) -> Dict:
             "onset": _local(onset).strftime("%Y-%m-%dT%H:%M") if onset else None,
             "vis_m": None if vis is None else int(round(vis * 1000)), "rvr_m": rvr_min_m(rec.get("raw") or ""),
             "wind_kt": rec.get("wind_kt"), "wx": " ".join(weather_groups(rec.get("raw") or "")) or None,
+            "temp_c": rec.get("temp_c"), "dew_c": rec.get("dew_c"), "rh": rh_pct(rec.get("temp_c"), rec.get("dew_c")),
             "raw": rec.get("raw")}
 
 
 def status(items: Iterable[Dict], now: datetime) -> Dict[str, Dict[str, Dict]]:
     """Fog now, per warning area, from the airport reports. now: naive UAE local time.
 
-    Returns {"fog": {area: worst airport now in fog}, "cleared": {area: latest clear report}}.
+    Returns {"fog": {area: worst airport now in fog}, "cleared": {area: latest clear report},
+             "likely": {area: airport whose latest report shows the signs that come before fog (is_precursor)}}.
     "fog": the airport's latest report (not older than MAX_AGE_MIN) is fog; "onset" is the first report of
     the unbroken run of fog reports that ends with it. When several airports of an area are in fog, the one
     with the lowest visibility stands for the area. "cleared": every airport of the area that reported fog in
@@ -123,6 +169,7 @@ def status(items: Iterable[Dict], now: datetime) -> Dict[str, Dict[str, Dict]]:
             by_icao.setdefault(r["icao"], []).append(r)
     fog: Dict[str, Dict] = {}
     cleared: Dict[str, Dict] = {}
+    likely: Dict[str, Dict] = {}
     for icao, rs in by_icao.items():
         rs.sort(key=lambda r: r["obs_utc"])
         last = rs[-1]
@@ -141,9 +188,17 @@ def status(items: Iterable[Dict], now: datetime) -> Dict[str, Dict[str, Dict]]:
                 fog[area] = s
         elif any(is_fog(r) and now - _local(r) <= timedelta(hours=CLEARED_WITHIN_H) for r in rs):
             cleared[area] = _summary(icao, last, None)
+        elif PRECURSOR_ON and is_precursor(last, _local(last).hour):
+            s = _summary(icao, last, None)
+            cur = likely.get(area)
+            if cur is None or (s["vis_m"] or 99999) < (cur["vis_m"] or 99999):
+                likely[area] = s
     for area in fog:
         cleared.pop(area, None)
-    return {"fog": fog, "cleared": cleared}
+    for area in list(likely):
+        if area in fog or area in cleared:            # already in fog, or fog lifting: not "about to form"
+            likely.pop(area)
+    return {"fog": fog, "cleared": cleared, "likely": likely}
 
 
 def main(argv: Optional[List[str]] = None) -> int:

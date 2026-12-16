@@ -746,7 +746,7 @@ def airport_fog_status() -> Dict[str, Dict[str, Dict]]:
     """Fog observed now at the UAE airports, per warning area (see airport_fog.py), from the METAR and SPECI
     reports of the last few hours. It drives the fog warnings: fog seen at an airport is warned at once, and the
     warning is withdrawn when the airports clear."""
-    empty: Dict[str, Dict[str, Dict]] = {"fog": {}, "cleared": {}}
+    empty: Dict[str, Dict[str, Dict]] = {"fog": {}, "cleared": {}, "likely": {}}
     try:
         r = requests.get("https://aviationweather.gov/api/data/metar",
                          params={"ids": ",".join(airport_fog.AIRPORTS), "format": "json", "hours": airport_fog.LOOKBACK_H},
@@ -845,7 +845,7 @@ def compute_probs(hourly, api_times, name, coords, dt):
     """Terrain-aware probabilities of thunderstorms, rain, fog, Al-Kous and wind-raised dust for one model/hour."""
     temp = app = 35.0
     rh = 50.0
-    wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = 0.0
+    wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = fog_pot = 0.0
     cape = moisture = lapse = 0.0
     t500 = -10.0
     precip = 0.0
@@ -882,11 +882,12 @@ def compute_probs(hourly, api_times, name, coords, dt):
         precip = g("precipitation", 0.0)
         res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_)
         storm, fog, alkous, shamal, drizzle, why = res["storm"], res["fog"], res["kous"], res["dust"], res["rain"], res["why"]
+        fog_pot = res.get("fog_pot", 0.0)
         real = {k_: res.get(k_ + "_cal") for k_ in ("storm", "fog", "kous", "dust", "rain")}
     except Exception:
         pass
     return {
-        "storm": storm, "fog": fog, "alkous": alkous, "drizzle": drizzle, "shamal": shamal,
+        "storm": storm, "fog": fog, "alkous": alkous, "drizzle": drizzle, "shamal": shamal, "fog_pot": fog_pot,
         "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir,
         "cape": cape, "moisture": moisture, "lapse": lapse, "why": why, "t500": t500,
         "precip": precip, "cams": cams_, "real": real,
@@ -1021,17 +1022,20 @@ def fetch_ensemble_rain(cycle: str) -> Dict[str, pd.DataFrame]:
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def fetch_metar_latest() -> Dict[str, Tuple[float, pd.Timestamp]]:
-    """Latest temperature and time per airport, for nudging the first hours."""
+def fetch_metar_latest() -> Dict[str, Tuple[float, pd.Timestamp, Optional[float]]]:
+    """Latest temperature, time and dew point (None when not reported) per airport, for nudging the first hours."""
     try:
         r = requests.get("https://aviationweather.gov/api/data/metar",
                          params={"ids": ",".join(LEARN_CODES), "format": "json"}, timeout=20)
         r.raise_for_status()
         out = {}
         for item in r.json():
-            t, ts = item.get("temp"), item.get("obsTime")
+            t, ts, td = item.get("temp"), item.get("obsTime"), item.get("dewp")
             if item.get("icaoId") in learner.AIRPORTS and isinstance(t, (int, float)) and ts:
-                out[item["icaoId"]] = (float(t), pd.Timestamp(int(ts), unit="s"))
+                prev = out.get(item["icaoId"])
+                stamp = pd.Timestamp(int(ts), unit="s")
+                if prev is None or stamp > prev[1]:
+                    out[item["icaoId"]] = (float(t), stamp, float(td) if isinstance(td, (int, float)) else None)
         return out
     except Exception:
         return {}
@@ -1059,6 +1063,8 @@ def fetch_station_cams() -> Dict[str, Dict[str, float]]:
 
 
 _CAMS_RUN: Dict[str, Dict[str, float]] = {}
+AGREE_FOG_MIN = 50      # a model "sees" fog at this index (the warning lines are 52-65, see warnings_ai)
+AGREE_WIND_MIN = 40     # km/h; the wind warning line is 45 km/h on the mean of the models
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -1187,6 +1193,11 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                 agree_shamal = sum(1 for p in probs if p["shamal"] >= 60)
                 agree_drizzle = sum(1 for p in probs if p["drizzle"] >= 50)
                 agreement = max(agree_storm, agree_fog, agree_shamal, agree_drizzle)
+                # agreement per hazard, for the warnings: a fog warning needs the models to agree on fog, not on
+                # some other hazard (the single "Agreement" above let a calm fog morning fall out of the warnings)
+                agree_by = {"Agree Storm": agree_storm, "Agree Rain": agree_drizzle, "Agree Dust": agree_shamal,
+                            "Agree Fog": sum(1 for p in probs if p["fog"] >= AGREE_FOG_MIN),
+                            "Agree Wind": sum(1 for p in probs if p["wind"] >= AGREE_WIND_MIN)}
                 rows.append({
                     "Time": dt_str, "DateOnly": f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')}",
                     "Station": name, "Sector": sector_of(name), "Zone": zone,
@@ -1200,7 +1211,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "Wind Dir": round((math.degrees(math.atan2(
                         sum(math.sin(math.radians(p["wind_dir"])) for p in probs),
                         sum(math.cos(math.radians(p["wind_dir"])) for p in probs))) + 360) % 360),
-                    "Agreement": agreement, "ModelsUsed": len(probs),
+                    "Agreement": agreement, "ModelsUsed": len(probs), **agree_by,
+                    "Fog Potential": round(avg("fog_pot"), 1),
                     # how far the three models disagree (0 = identical) — used for confidence
                     "Storm Spread": round(max(p["storm"] for p in probs) - min(p["storm"] for p in probs)),
                     "Rain Spread": round(max(p["drizzle"] for p in probs) - min(p["drizzle"] for p in probs)),
@@ -1257,7 +1269,8 @@ if not df.empty:
     _latest = fetch_metar_latest()
     _now_local = pd.Timestamp(base)
     residuals = {}
-    for code, (t_obs, t_utc) in _latest.items():
+    dd_residuals = {}      # observed minus model dew-point depression (°C), for the fog index
+    for code, (t_obs, t_utc, td_obs) in _latest.items():
         if (pd.Timestamp(utc_now()) - t_utc) > pd.Timedelta(hours=2):
             continue
         pos = learner.AIRPORTS[code]
@@ -1269,6 +1282,13 @@ if not df.empty:
             r_ = t_obs - float(row["Temperature"].iloc[0])
             if abs(r_) <= 6:  # larger gaps usually mean a bad report, not a real change
                 residuals[code] = float(np.clip(r_, -4, 4))
+            if td_obs is not None and td_obs <= t_obs + 0.5:
+                t_m, rh_m = float(row["Temperature"].iloc[0]), float(row["Humidity"].iloc[0])
+                dd_m = t_m - float(learner.dew_from(t_m, rh_m))
+                rd = max(0.0, t_obs - td_obs) - max(0.0, dd_m)
+                if abs(rd) <= 8:
+                    dd_residuals[code] = float(np.clip(rd, -5, 5))
+    _t_pre = df["Temperature"].copy()     # model temperature before the nudge (for the moisture step below)
     if residuals:
         first = df["TS"] <= _now_local + pd.Timedelta(hours=6)
         for name_, c in STATIONS.items():
@@ -1282,6 +1302,43 @@ if not df.empty:
             df.loc[sel, "Temperature"] = (df.loc[sel, "Temperature"] + delta).round(1)
             df.loc[sel, "Apparent Temp"] = (df.loc[sel, "Apparent Temp"] + delta).round(1)
             df.loc[sel, "Nudge"] = delta.round(2)
+    # 3) the same for the moisture: pull the dew-point depression of the first 6 hours toward the latest airport
+    #    report, and recompute the fog index (and its calibrated chance) from it. Global models are often 1-3 °C too
+    #    dry at the coast on fog nights (Al Bateen, 16 Dec 2026: model 2 °C at 06:00 and 3 °C at 09:00, the airport
+    #    1 °C and 0 °C), which takes the fog index's moisture term to nearly zero while the airport is saturated.
+    df["Fog Nudge"] = 0.0
+    if dd_residuals and "Fog Potential" in df:
+        _cal_n = _CAL_RUN if _CAL_RUN != "unset" else load_calibration()
+        try:
+            _prof_n = _TERRAIN_RUN or terrain_profiles()[0]
+        except Exception:
+            _prof_n = {}
+        first = (df["TS"] >= _now_local) & (df["TS"] <= _now_local + pd.Timedelta(hours=6))
+        for name_, c in STATIONS.items():
+            sel = first & (df["Station"] == name_) & (df["Fog Potential"] > 0)
+            if not sel.any():
+                continue
+            code = min(dd_residuals, key=lambda k: learner.km(learner.AIRPORTS[k], (c["lat"], c["lon"])))
+            dist = learner.km(learner.AIRPORTS[code], (c["lat"], c["lon"]))
+            ahead = (df.loc[sel, "TS"] - _now_local).dt.total_seconds() / 3600
+            corr = np.array([learner.nudge(0.0, dd_residuals[code], h, dist) for h in ahead])
+            t_m = _t_pre.loc[sel].to_numpy(float)
+            t_ = df.loc[sel, "Temperature"].to_numpy(float)
+            dd_old = np.maximum(t_m - learner.dew_from(t_m, df.loc[sel, "Humidity"].to_numpy(float)), 0.0)
+            dd_new = np.maximum(dd_old + corr, 0.0)
+            pot = df.loc[sel, "Fog Potential"].to_numpy(float)
+            sat = lambda d: np.clip((3.2 - d) / 3.0, 0.0, 1.0)          # terrain_ai.fog_saturation
+            change = pot * (sat(dd_new) - sat(dd_old))
+            new_fog = np.clip(df.loc[sel, "Fog Probability"].to_numpy(float) + change, 0, 95).round()
+            df.loc[sel, "Fog Nudge"] = (new_fog - df.loc[sel, "Fog Probability"].to_numpy(float))
+            df.loc[sel, "Fog Probability"] = new_fog
+            df.loc[sel, "Humidity"] = np.round(learner.rh_from(t_, t_ - dd_new))
+            if _cal_n and "Fog Real" in df and calibrate.usable(_cal_n, "fog"):
+                cls_ = terrain_ai.station_class(_prof_n[name_]) if name_ in _prof_n else "coast"
+                moved = sel & (df["Fog Nudge"].abs() >= 1)
+                if moved.any():
+                    df.loc[moved, "Fog Real"] = [round(calibrate.apply(_cal_n, "fog", float(x), cls_))
+                                                 for x in df.loc[moved, "Fog Probability"]]
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def ai_sector_bias() -> dict:
@@ -1323,7 +1380,7 @@ def smart_monitor(df: pd.DataFrame) -> pd.DataFrame:
         return df
 
     obs_storm = has_observed_storm()
-    obs_fog = bool(observed_fog_stations())
+    obs_fog = bool(airport_fog_status()["fog"])     # fog below 1 km at any of the 8 airports (Al Bateen included)
     agreement = df.loc[today_mask, "Agreement"].max() if "Agreement" in df.columns else 1
 
     # Storm adjustment
@@ -1569,7 +1626,7 @@ if not df.empty:
         _fog_now = set(_fog_st["fog"])
         # only warnings whose calibrated chance is above warnings_ai.WARN_MIN_CHANCE are issued
         warn_cards = warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, lang, observed_storm=has_observed_storm(),
-                                               fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"],
+                                               fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"], fog_likely=_fog_st.get("likely"),
                                                vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn_w)
     except Exception as _exc:
         warn_cards, _withdrawn_w = [], []
@@ -1594,7 +1651,7 @@ def warn_register(sig: str, now_iso: str) -> Dict[str, Any]:
 try:   # the register is kept in Arabic whatever the visitor's language; numbers match through language-free keys
     _withdrawn: List[Dict[str, Any]] = _withdrawn_w if lang == "ar" else []
     _cards_ar = warn_cards if lang == "ar" else ((warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar", observed_storm=has_observed_storm(),
-                                            fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"],
+                                            fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"], fog_likely=_fog_st.get("likely"),
                                             vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn)
                   + warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
                  if not df.empty else warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))

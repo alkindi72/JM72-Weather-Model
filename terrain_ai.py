@@ -329,21 +329,52 @@ def kous(fp: Dict, v: Dict, hour: int) -> Tuple[float, float, List[str]]:
     return round(_c(k, 0, 95), 1), round(_c(dz, 0, 60), 1), why
 
 
-def fog(fp: Dict, v: Dict, hour: int, month: int) -> Tuple[float, List[str]]:
+# Version of the fog index below; calibrate.py writes it into calibration.json so a calibration can be matched to
+# the index it was trained on. 2 (Dec 2026): peak moved from 05:00 to around sunrise and fog hours run to 10:59.
+FOG_INDEX_VERSION = 2
+
+
+def fog_peak_hour(month: int) -> int:
+    """Hour (local) when fog is most likely. Fog here forms in the last hours of the night and is thickest around
+    and just after sunrise (about 07:00 in winter, 05:30 in summer). calibration.json (Dec 2026) found the old index,
+    which peaked at 05:00, matched the airport reports best when moved two hours later (fog lag +2 h)."""
+    return 7 if month in (10, 11, 12, 1, 2, 3) else 6
+
+
+def fog_saturation(dd: float) -> float:
+    """0-1 from the dew-point depression (°C): 1 at 0.2 °C or less, 0 at 3.2 °C or more."""
+    return _c((3.2 - dd) / 3.0)
+
+
+def fog_hours(hour: int) -> bool:
+    """Hours when the fog index is computed: 20:00 to 10:59 local."""
+    return hour >= 20 or hour <= 10
+
+
+def fog_potential(fp: Dict, v: Dict, hour: int, month: int) -> float:
+    """The fog index the hour would have if the air were saturated (everything but the moisture term), 0-100.
+    app.py multiplies it by fog_saturation() of an observation-corrected dew point for the first hours."""
+    if fp["elev"] > 450 or not fog_hours(hour):
+        return 0.0
+    f, _ = fog(fp, {**v, "td2": v["t2"], "vis": None}, hour, month, cap=False)
+    return f
+
+
+def fog(fp: Dict, v: Dict, hour: int, month: int, cap: bool = True) -> Tuple[float, List[str]]:
     """Radiation / advection fog probability 0-95 with reasons."""
     why: List[str] = []
     if fp["elev"] > 450:                               # mountain tops get cloud, not radiation fog
         return 0.0, why
-    night = hour >= 20 or hour <= 9
-    if not night:
+    if not fog_hours(hour):
         return 0.0, why
     t2, td2 = v["t2"], v.get("td2")
     dd = (t2 - td2) if td2 is not None and td2 == td2 else (100 - v["rh2"]) / 5
-    sat = _c((3.2 - dd) / 3.0)
+    sat = fog_saturation(dd)
     calm = _c((14 - v["ws10"]) / 12)
     jet = _c((24 - v.get("ws925", v["ws10"] * 1.6)) / 16)      # low-level jet keeps the layer mixed
     clear = _c(1 - v.get("cloud_mid", 0) / 80)                  # mid/high cloud stops radiative cooling
-    hd = min(abs(hour - 5), 24 - abs(hour - 5))          # fog peaks around dawn (~05:00)
+    ph = fog_peak_hour(month)
+    hd = min(abs(hour - ph), 24 - abs(hour - ph))        # fog peaks around sunrise
     peak = math.exp(-(hd / 3.0) ** 2)
     season = 1.15 if month in (11, 12, 1, 2, 3) else (0.9 if month in (9, 10, 4) else 0.55)
     terrain = 1.0
@@ -367,6 +398,8 @@ def fog(fp: Dict, v: Dict, hour: int, month: int) -> Tuple[float, List[str]]:
         why.append("saturated")
     if jet < .4:
         why.append("jet_mixing")
+    if not cap:
+        return round(_c(f, 0, 100), 1), why
     return round(_c(f, 0, 95), 1), why
 
 
@@ -408,7 +441,7 @@ def evaluate(fp: Dict, v: Dict, hour: int, month: int) -> Dict:
     k, dz, wk = kous(fp, v, hour)
     f, wf = fog(fp, v, hour, month)
     d, wd = shamal(fp, v, hour)
-    return {"storm": s, "kous": k, "kous_drizzle": dz, "fog": f, "shamal": d,
+    return {"storm": s, "kous": k, "kous_drizzle": dz, "fog": f, "shamal": d, "fog_pot": fog_potential(fp, v, hour, month),
             "why": {"storm": ws, "kous": wk, "fog": wf, "shamal": wd}}
 
 
@@ -516,7 +549,7 @@ def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: 
     res = evaluate(fp, v, dt.hour, dt.month)
     out = {"storm": res["storm"], "fog": res["fog"], "kous": res["kous"], "dust": res["shamal"],
            "rain": rain_prob(res["storm"], precip_prob, res["kous_drizzle"], lat, lon), "why": res["why"],
-           "dust_wind": res["shamal"]}
+           "dust_wind": res["shamal"], "fog_pot": res["fog_pot"]}
     if dust_ext is not None:
         out["dust"], adv = dust_combined(res["shamal"], dust_ext)
         if adv:

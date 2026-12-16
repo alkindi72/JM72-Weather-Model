@@ -125,7 +125,80 @@ def label_events(obs: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def fetch_observations(get: Callable, start: date, end: date) -> pd.DataFrame:
+def precursor_skill(obs: pd.DataFrame, dd_max: float = 1.0, wind_max: float = 6.0, vis_km: float = 5.0,
+                    from_h: int = 21, to_h: int = 9, ahead_h: float = 3.0, clear_h: float = 3.0) -> Dict:
+    """How often the fog precursors of airport_fog.is_precursor were followed by fog, in the IEM METAR archive.
+
+    alarm  = a run of precursor reports at one airport (gaps up to 90 min), not within clear_h hours after fog;
+    hit    = fog (FG, or visibility below 1 km with no dust/haze group) at that airport within ahead_h hours of the
+             run's first report; precision = hits / alarms.
+    onset  = the first fog report after clear_h hours without fog, between 20:00 and 10:59; detected when an
+             alarm started in the ahead_h hours before it; pod = detected / onsets, lead = minutes from alarm to fog."""
+    if obs is None or obs.empty:
+        return {}
+    df = obs.copy()
+    df["valid"] = pd.to_datetime(df["valid"], utc=True)
+    df["local"] = df["valid"].dt.tz_convert("Asia/Dubai").dt.tz_localize(None)
+    vs_km = pd.to_numeric(df.get("vsby"), errors="coerce") * 1.609
+    wx = df.get("wxcodes", pd.Series("", index=df.index)).fillna("").astype(str)
+    toks = wx.map(_tokens)
+    shallow = toks.map(lambda ts: any(t.lstrip("+-") in ("MIFG", "BCFG", "PRFG", "VCFG") for t in ts))
+    fg = toks.map(lambda ts: any(t.lstrip("+-") in ("FG", "FZFG") for t in ts))
+    dry = toks.map(lambda ts: any(d in t for t in ts for d in ("DU", "SA", "HZ", "FU", "SS", "DS", "VA")))
+    dryish = toks.map(lambda ts: any(d in t for t in ts for d in ("DU", "SA", "FU", "SS", "DS", "VA")))
+    df["fog"] = (fg & ~(vs_km >= 1.0)) | ((vs_km < 1.0) & ~dry)
+    dd = (pd.to_numeric(df.get("tmpf"), errors="coerce") - pd.to_numeric(df.get("dwpf"), errors="coerce")) / 1.8
+    wind = pd.to_numeric(df.get("sknt"), errors="coerce")
+    hr = df["local"].dt.hour
+    night = (hr >= from_h) | (hr <= to_h)
+    df["pre"] = (~df["fog"] & night & (dd <= dd_max + 0.05) & ~(wind > wind_max) & ~dryish
+                 & (shallow | (vs_km < vis_km - 0.05)))
+    alarms = hits = onsets = detected = 0
+    leads: List[float] = []
+    ahead, clear = pd.Timedelta(hours=ahead_h), pd.Timedelta(hours=clear_h)
+    for _, g in df.sort_values("local").groupby("station"):
+        t = g["local"].to_list()
+        fog_l, pre_l = g["fog"].to_list(), g["pre"].to_list()
+        fog_times = [ti for ti, f in zip(t, fog_l) if f]
+        last_fog = None
+        starts: List[pd.Timestamp] = []
+        run_start, run_last = None, None
+        for ti, f, p in zip(t, fog_l, pre_l):
+            if f:
+                if last_fog is None or ti - last_fog > clear:
+                    if fog_hours_ok(ti.hour):
+                        onsets += 1
+                        prior = [s_ for s_ in starts if ti - ahead <= s_ < ti]
+                        if prior:
+                            detected += 1
+                            leads.append((ti - min(prior)).total_seconds() / 60)
+                last_fog = ti
+                run_start = run_last = None
+                continue
+            if p and not (last_fog is not None and ti - last_fog <= clear):
+                if run_last is None or ti - run_last > pd.Timedelta(minutes=90):
+                    run_start = ti
+                    starts.append(ti)
+                    alarms += 1
+                    if any(run_start < ft <= run_start + ahead for ft in fog_times):
+                        hits += 1
+                run_last = ti
+            else:
+                run_start = run_last = None
+    return {"rule": {"dd_max_c": dd_max, "wind_max_kt": wind_max, "vis_below_km": vis_km, "hours": [from_h, to_h],
+                     "ahead_h": ahead_h},
+            "alarms": alarms, "hits": hits, "precision": round(hits / alarms, 3) if alarms else None,
+            "far": round(1 - hits / alarms, 3) if alarms else None,
+            "fog_onsets": onsets, "detected": detected, "pod": round(detected / onsets, 3) if onsets else None,
+            "median_lead_min": round(float(np.median(leads))) if leads else None}
+
+
+def fog_hours_ok(hour: int) -> bool:
+    return hour >= 20 or hour <= 10
+
+
+def fetch_raw_observations(get: Callable, start: date, end: date) -> pd.DataFrame:
+    """The METAR/SPECI rows of the eight airports, as IEM gives them (UTC times)."""
     frames = []
     for code in AIRPORTS:
         y = start
@@ -139,7 +212,12 @@ def fetch_observations(get: Callable, start: date, end: date) -> pd.DataFrame:
             y = y2 + timedelta(days=1)
     if not frames:
         return pd.DataFrame()
-    return label_events(pd.concat(frames, ignore_index=True))
+    return pd.concat(frames, ignore_index=True)
+
+
+def fetch_observations(get: Callable, start: date, end: date) -> pd.DataFrame:
+    raw = fetch_raw_observations(get, start, end)
+    return label_events(raw) if not raw.empty else raw
 
 
 # ---------------------------------------------------------------------------
@@ -462,6 +540,9 @@ def train(data: pd.DataFrame, split: float = 0.7, window_h: int = 1) -> Dict:
                 "bss_raw": round(1 - b_raw / b_cli, 3) if b_cli > 0 else None,
                 "bss_cal": bss_cal,
                 "raw": contingency(raw, y, 0.5), "cal": contingency(oof, y, thr),
+                # what each issue line would give on the months the fit never saw (the site's WARN_MIN_CHANCE)
+                "cal_by_line": {f"{int(round(t_ * 100))}": contingency(oof, y, t_)
+                                for t_ in (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5)},
                 "reliability_raw": reliability(raw, y), "reliability_cal": reliability(oof, y),
             },
             "by_class": {c: {"events": int(y[cls == c].sum()), "hours": int((cls == c).sum())} for c in CLASSES},
@@ -502,8 +583,13 @@ def main(argv=None) -> int:
     end = (datetime.now(timezone.utc) - timedelta(days=2)).date()
     start = max(date(2022, 1, 1), end - timedelta(days=int(365 * a.years)))
     print(f"period {start} → {end}", flush=True)
-    obs = fetch_observations(requests.get, start, end)
+    raw_obs = fetch_raw_observations(requests.get, start, end)
+    obs = label_events(raw_obs) if not raw_obs.empty else raw_obs
     print(f"observations: {len(obs)} airport-hours", flush=True)
+    pre = precursor_skill(raw_obs)
+    if pre:
+        print(f"fog precursors: {pre['alarms']} alarms, precision {pre['precision']}, "
+              f"fog onsets {pre['fog_onsets']} detected {pre['pod']}, median lead {pre['median_lead_min']} min", flush=True)
     fc = fetch_forecasts(requests.get, start, end, a.model)
     print(f"forecasts: {len(fc)} airport-hours", flush=True)
     if obs.empty or fc.empty:
@@ -522,6 +608,8 @@ def main(argv=None) -> int:
     print(f"matched: {len(data)} airport-hours", flush=True)
     out = train(data, window_h=a.window)
     out["dust_inputs"] = dust_inputs
+    out["fog_index"] = terrain_ai.FOG_INDEX_VERSION
+    out["fog_precursor"] = pre
     out.update({"trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "period": [str(start), str(end)],
                 "model": a.model, "airports": {c: AIRPORTS[c][:2] for c in AIRPORTS}, "dem": dem is not None,
                 "classes": {c: terrain_ai.station_class(profiles[c]) for c in AIRPORTS}})

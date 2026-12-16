@@ -1,0 +1,64 @@
+name: 71wm Airport observations archive
+
+# Keeps the METAR reports of the eight UAE airports next to the forecast file, so every issued forecast can be
+# checked against what really happened (see obs_archive.py):
+#   https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/forecast/observed/YYYY-MM-DD.jsonl
+# Runs after each hourly visit of the site (started by the external pinger), and on its own schedule when GitHub
+# fires it. Each run looks back six hours, so missed runs leave no gap. A commit is made only when reports are added.
+on:
+  workflow_run:
+    workflows: ['71wm Warnings register (hourly visit)']
+    types: [completed]
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: obs-archive
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the archiver
+        uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: obs_archive.py
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the archive branch
+        uses: actions/checkout@v4
+        with:
+          ref: warnings-archive
+          path: archive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Add the latest airport reports
+        run: python src/obs_archive.py --out archive/forecast/observed
+
+      - name: Publish on the warnings-archive branch
+        working-directory: archive
+        run: |
+          if [ -z "$(git status --porcelain forecast/observed)" ]; then
+            echo "No new reports"; exit 0
+          fi
+          git config user.name "71wm-bot"
+          git config user.email "71wm-bot@users.noreply.github.com"
+          git add forecast/observed
+          git commit -m "Airport observations $(date -u +%Y-%m-%dT%H:%MZ)"
+          # the site and the feed job write other files on this branch: replay this commit on top
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin warnings-archive && git push origin HEAD:warnings-archive && exit 0
+            echo "push attempt $i failed, retrying"; sleep $((i * 5))
+          done
+          exit 1

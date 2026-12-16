@@ -25,14 +25,17 @@ DIR_EN = ["northerly", "north-easterly", "easterly", "south-easterly", "southerl
 # At or below it the warning is not issued, and one already issued is withdrawn. Change it here, or set the
 # environment variable WARN_MIN_CHANCE on the server, to move the line for every warning type at once.
 WARN_MIN_CHANCE = float(os.getenv("WARN_MIN_CHANCE", "40"))
-# The same line for one warning type only, e.g. WARN_MIN_CHANCE_FOG=20 on the server, or a value written here.
-# Empty: every type uses WARN_MIN_CHANCE. The calibrated chance cannot reach 40 % everywhere: with calibration.json
-# of Dec 2026 fog tops out near 36 % on the coast and dust near 19 %, so those warnings come only from the airport
-# observations unless their line is set lower (README, "Warning lines per hazard").
-WARN_MIN_CHANCE_BY_KIND: Dict[str, float] = {
+# The line for one warning type only. The values written here are the defaults; an environment variable on the
+# server (e.g. WARN_MIN_CHANCE_FOG=25) replaces one. A type not listed and not set uses WARN_MIN_CHANCE.
+# Fog is 20: with calibration.json of Dec 2026 the calibrated fog chance tops out near 36 % on the coast, so at 40 %
+# coastal fog could never be warned from the model. Below WARN_FULL_LEVEL_CHANCE such a warning stays yellow.
+# Dust still uses 40, so dust warnings come from the airport observations (README, "Warning lines per hazard").
+_WARN_MIN_CHANCE_DEFAULTS: Dict[str, float] = {"fog": 20.0}
+WARN_MIN_CHANCE_BY_KIND: Dict[str, float] = dict(_WARN_MIN_CHANCE_DEFAULTS)
+WARN_MIN_CHANCE_BY_KIND.update({
     k: float(os.environ[f"WARN_MIN_CHANCE_{k.upper()}"]) for k in ("fog", "storm", "rain", "dust")
     if os.getenv(f"WARN_MIN_CHANCE_{k.upper()}", "").strip()
-}
+})
 # A warning issued from the model with a chance below this line is shown at the yellow level at most ("possible"),
 # whatever its severity; orange and red need this chance or an observation. With the default lines (40) nothing
 # changes, since nothing below 40 % is issued; it matters once a type's line is set lower.

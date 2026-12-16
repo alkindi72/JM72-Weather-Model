@@ -37,7 +37,8 @@
      "الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو 10٪"
     ],
     "cancel_reason": "low_chance",
-    "chance": 9
+    "chance": 9,
+    "cleared_vis_km": null
    }
   }
  ]

@@ -117,6 +117,10 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
                 lines.append(f"وقت الإلغاء: {_ar_time(_dt(r['cancelled_at']))}")
             except ValueError:
                 pass
+        if r.get("cancel_reason") == "obs_cleared":
+            v = r.get("cleared_vis_km")
+            lines.append("سبب الإلغاء: تحسّنت الرؤية المرصودة في المطارات" + (f" إلى {v:g} كم" if v is not None else "")
+                         + " ولم يعد الضباب مرصوداً")
         if r.get("cancel_reason") == "low_chance":
             pr, line = r.get("chance"), r.get("min_chance")
             lines.append("سبب الإلغاء: انخفض الاحتمال الفعلي لحدوثها" + (f" إلى نحو {pr}٪" if pr is not None else "")
@@ -137,7 +141,8 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
                      "level_name": LEVEL_AR.get(level), "areas": areas, "start": start.isoformat(),
                      "end": end.isoformat(), "issued": issued.isoformat(), "status": status,
                      "updates": updates, "details": details,
-                     "cancel_reason": r.get("cancel_reason"), "chance": r.get("chance")},
+                     "cancel_reason": r.get("cancel_reason"), "chance": r.get("chance"),
+                     "cleared_vis_km": r.get("cleared_vis_km")},
         })
     items.sort(key=lambda i: i["published"], reverse=True)
     return items[:MAX_ITEMS]

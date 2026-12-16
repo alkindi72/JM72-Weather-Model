@@ -32,6 +32,7 @@ import culture
 import dashboard_ai
 import terrain_ai
 import warnings_ai
+import airport_fog
 import warn_archive
 import forecast_feed
 import om_guard
@@ -738,6 +739,24 @@ def observed_fog_stations() -> set:
     except Exception:
         pass
     return fogged
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def airport_fog_status() -> Dict[str, Dict[str, Dict]]:
+    """Fog observed now at the UAE airports, per warning area (see airport_fog.py), from the METAR and SPECI
+    reports of the last few hours. It drives the fog warnings: fog seen at an airport is warned at once, and the
+    warning is withdrawn when the airports clear."""
+    empty: Dict[str, Dict[str, Dict]] = {"fog": {}, "cleared": {}}
+    try:
+        r = requests.get("https://aviationweather.gov/api/data/metar",
+                         params={"ids": ",".join(airport_fog.AIRPORTS), "format": "json", "hours": airport_fog.LOOKBACK_H},
+                         timeout=15)
+        if r.status_code != 200:
+            return empty
+        data = r.json()
+        return airport_fog.status(data if isinstance(data, list) else [], utc_now() + timedelta(hours=4))
+    except Exception:
+        return empty
 
 
 TS_PATTERN = re.compile(r"(?:^|\s)(?:[+-]|VC)?(?:TS[A-Z]*|\S*CB\b|\S*TCU\b)")
@@ -1539,18 +1558,19 @@ def sea_points_data() -> Dict[str, Dict[str, list]]:
 _now_w = pd.Timestamp(uae_now).floor("h")
 warn_cards: List[Dict[str, Any]] = []
 _fog_now: set = set()
+_fog_st: Dict[str, Dict[str, Dict]] = {"fog": {}, "cleared": {}}
 _withdrawn_w: List[Dict[str, Any]] = []   # warnings left out because their chance is too low (for the register)
 if not df.empty:
     try:
         _ts_w = dict(zip(timeline_str, timeline))
         _wdf = df.assign(TS=pd.to_datetime(df["Time"].map(_ts_w))).dropna(subset=["TS"])
-        _icao_sector = {"OMAL": "العين", "OMAA": "أبوظبي", "OMDB": "دبي", "OMFJ": "الساحل الشرقي", "OMSJ": "الشارقة وعجمان وأم القيوين",
-                        "OMRK": "رأس الخيمة", "OMDW": "دبي"}
-        _fog_now = {_icao_sector[c] for c in observed_fog_stations() if c in _icao_sector}
+        # fog seen at an airport (visibility below 1 km) is warned from the report itself, whatever the model chance
+        _fog_st = airport_fog_status()
+        _fog_now = set(_fog_st["fog"])
         # only warnings whose calibrated chance is above warnings_ai.WARN_MIN_CHANCE are issued
         warn_cards = warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, lang, observed_storm=has_observed_storm(),
-                                               fog_now_sectors=_fog_now, vis_from_dust=dustlib.visibility_km,
-                                               withdrawn=_withdrawn_w)
+                                               fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"],
+                                               vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn_w)
     except Exception as _exc:
         warn_cards, _withdrawn_w = [], []
         if os.getenv("DEBUG_WARN"):
@@ -1574,8 +1594,8 @@ def warn_register(sig: str, now_iso: str) -> Dict[str, Any]:
 try:   # the register is kept in Arabic whatever the visitor's language; numbers match through language-free keys
     _withdrawn: List[Dict[str, Any]] = _withdrawn_w if lang == "ar" else []
     _cards_ar = warn_cards if lang == "ar" else ((warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar", observed_storm=has_observed_storm(),
-                                            fog_now_sectors=_fog_now, vis_from_dust=dustlib.visibility_km,
-                                            withdrawn=_withdrawn)
+                                            fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"],
+                                            vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn)
                   + warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
                  if not df.empty else warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
     _sig = json.dumps({"cards": [{"kind": c["kind"], "level": c["level"], "keys": c.get("keys", []), "areas": c["areas"],
@@ -1583,7 +1603,8 @@ try:   # the register is kept in Arabic whatever the visitor's language; numbers
                                   "details": c["details"]} for c in _cards_ar if c.get("keys")],
                        "withdrawn": [{"kind": x["kind"], "keys": x["keys"], "start": pd.Timestamp(x["start"]).isoformat(),
                                       "end": pd.Timestamp(x["end"]).isoformat(), "chance": x.get("chance"),
-                                      "min_chance": x.get("min_chance")} for x in _withdrawn]},
+                                      "min_chance": x.get("min_chance"), "reason": x.get("reason"),
+                                      "vis_km": x.get("vis_km")} for x in _withdrawn]},
                       ensure_ascii=False, sort_keys=True)
     _reg = warn_register(_sig, _now_w.isoformat())
     for c in warn_cards:

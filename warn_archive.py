@@ -281,7 +281,8 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
     """Update the month's register with the warnings in force now. Returns True when something changed.
 
     withdrawn: hazards and areas the site left out because their chance is at or below the issue line
-    (warnings_ai.WARN_MIN_CHANCE). A warning still in force there is cancelled at once (or loses those areas)."""
+    (warnings_ai.WARN_MIN_CHANCE), or, with reason "obs_cleared", because the airports there no longer report
+    the fog that was observed. A warning still in force there is cancelled at once (or loses those areas)."""
     changed = False
     withdrawn = [x for x in (withdrawn or []) if x.get("kind") in KIND_AR and x.get("keys")]
     recs = doc["warnings"]
@@ -335,12 +336,15 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
         low = next((x for x in withdrawn if _same_episode(r, x)), None)
         if now >= _ts(r["end"]):
             r["status"], changed = "ended", True
-        elif low is not None:                    # its chance fell to the issue line or below: cancel now
+        elif low is not None:                    # chance at the issue line or below, or the airports cleared: cancel now
             r["status"], changed = "cancelled", True
             if now > _ts(r["start"]):            # already running: it ends now; not yet begun: its period is kept
                 r["end"] = now.isoformat()
-            r["cancelled_at"], r["cancel_reason"] = now.isoformat(), "low_chance"
-            r["chance"], r["min_chance"] = low.get("chance"), low.get("min_chance")
+            r["cancelled_at"], r["cancel_reason"] = now.isoformat(), low.get("reason") or "low_chance"
+            if r["cancel_reason"] == "obs_cleared":
+                r["cleared_vis_km"] = low.get("vis_km")
+            else:
+                r["chance"], r["min_chance"] = low.get("chance"), low.get("min_chance")
         elif now - _ts(r["last_seen"]) >= pd.Timedelta(hours=CANCEL_AFTER_H):
             r["status"], r["end"], changed = "cancelled", _ts(r["last_seen"]).isoformat(), True
             r["cancelled_at"] = now.isoformat()
@@ -390,7 +394,13 @@ def serial_for(card: Dict, doc: Dict) -> Optional[int]:
 # Export
 # ---------------------------------------------------------------------------
 def _low_note(r: Dict, ar: bool) -> str:
-    """' (أُلغي لانخفاض الاحتمال إلى نحو 10٪)' for a warning withdrawn by the chance rule, else ''."""
+    """' (أُلغي لانخفاض الاحتمال إلى نحو 10٪)' for a warning withdrawn by the chance rule, the clearing of
+    observed fog for one withdrawn when the airports cleared, else ''."""
+    if r.get("cancel_reason") == "obs_cleared":
+        v = r.get("cleared_vis_km")
+        if ar:
+            return " (انتهى بتحسّن الرؤية المرصودة في المطار" + (f" إلى {v:g} كم" if v is not None else "") + ")"
+        return " (ended: airport visibility improved" + (f" to {v:g} km" if v is not None else "") + ")"
     if r.get("cancel_reason") != "low_chance":
         return ""
     pr = r.get("chance")

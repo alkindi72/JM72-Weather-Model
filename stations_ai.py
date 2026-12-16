@@ -8,7 +8,10 @@ Station catalogue sources
   observations.surface.surface-synop): 18 stations published every 3 hours.
 - NOAA/NCEI WMO 1981-2010 climate normals pages for the airport stations.
 - Branch et al. (2021), Geosci. Model Dev. 14, 1615-1637, station table
-  (Zenodo record 3894544): 48 NCM stations with WMO-format numbers.
+  (Zenodo record 3894544): 46 NCM stations. Its numbers look like WMO numbers
+  but are not (see the note above the network below); they are kept as ref.
+- The NCM's hourly WIS2 SYNOP reports (ncm_synop.py) for the real WMO numbers
+  and positions of its automatic stations.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ class Station:
     elev: float
     kind: str          # Marine / Desert / Mountain / Airport
     icao: Optional[str] = None
+    ref: Optional[int] = None   # number in Branch et al. (2021); not a WMO number, never used to match reports
 
     @property
     def wigos(self) -> str:
@@ -61,53 +65,61 @@ STATIONS: List[Station] = [
     Station(None, "Al Maktoum International Airport", "مطار آل مكتوم الدولي", 24.896, 55.161, 52, "Airport", "OMDW"),
     Station(None, "Dalma Airport", "مطار دلما", 24.51, 52.34, 15, "Airport", "OMDL"),
     Station(None, "Sir Bani Yas Airport", "مطار صير بني ياس", 24.284, 52.580, 7, "Airport", "OMBY"),
-    # NCM network (Branch et al. 2021 / Zenodo 3894544)
-    Station(41274, "Abu Al Bukhoosh", "أبو البخوش", 25.495, 53.146, 0, "Marine"),
-    Station(41258, "Ajman", "عجمان", 25.42, 55.40, 0, "Marine"),
-    Station(41260, "Al Ajban", "العجبان", 24.60, 54.90, 51, "Desert"),
-    Station(41202, "Al Aryam", "الأريام", 24.3083, 54.1719, 11, "Marine"),
-    Station(41203, "Al Dhaid", "الذيد", 25.2369, 55.8169, 104, "Desert"),
-    Station(41256, "Al Ejeili", "العجيلي", 25.02, 54.10, 0, "Marine"),
-    Station(41204, "Al Faqa", "الفقع", 24.7189, 55.6214, 215, "Mountain"),
-    Station(41209, "Al Malaiha", "مليحة", 25.1306, 55.8881, 152, "Desert"),
-    Station(41212, "Al Qor", "القور", 24.9064, 56.1519, 228, "Mountain"),
-    Station(41259, "Al Rass", "الراس", 24.45, 54.30, 3, "Marine"),
-    Station(41214, "Al Ruwais", "الرويس", 24.0833, 52.8497, 13, "Marine"),
-    Station(41215, "Al Shiweb", "الشويب", 24.7761, 55.7981, 292, "Mountain"),
-    Station(41261, "Al Shuaibah", "الشعيبة", 24.11, 55.60, 209, "Mountain"),
-    Station(41262, "Arylah", "أريله", 24.99, 54.20, 0, "Marine"),
-    Station(41264, "Ashaab", "أشعب", 24.39, 54.80, 58, "Desert"),
-    Station(41220, "Dalma", "دلما", 24.4908, 52.2914, 10, "Marine"),
-    Station(41221, "Damsa", "دمسة", 24.18, 55.4133, 169, "Desert"),
-    Station(41223, "Dhudna", "ضدنا", 25.511, 56.325, 51, "Marine"),
-    Station(41224, "Falaj Al Moalla", "فلج المعلا", 25.3378, 55.8661, 96, "Desert"),
-    Station(41225, "Hamim", "حميم", 22.9736, 54.3028, 115, "Desert"),
-    Station(41226, "Hatta", "حتا", 24.811, 56.138, 304, "Mountain"),
-    Station(41227, "Jabal Hafeet", "جبل حفيت", 24.0567, 55.7753, 910, "Mountain"),
-    Station(41229, "Jabal Mebreh", "جبل مبرح", 25.6469, 56.1294, 1485, "Mountain"),
-    Station(41266, "Jabal Yanas", "جبل ينس", 25.73, 56.10, 684, "Mountain"),
-    Station(41230, "Khatam Al Shaklah", "خطم الشكلة", 24.2111, 55.9519, 406, "Mountain"),
-    Station(41231, "Madinat Zayed", "مدينة زايد", 23.6817, 53.6986, 113, "Desert"),
-    Station(41232, "Makassib", "مكاسب", 24.666, 51.824, 0, "Marine"),
-    Station(41233, "Manama", "المنامة", 25.3853, 56.0081, 204, "Mountain"),
-    Station(41234, "Masafi", "مسافي", 25.4475, 56.1172, 453, "Mountain"),
-    Station(41235, "Mezaira", "مزيرعة", 23.145, 53.7786, 204, "Desert"),
-    Station(41236, "Mezyed", "مزيد", 24.0286, 55.8478, 316, "Mountain"),
-    Station(41237, "Mukhariz", "مخيرز", 22.9347, 52.8778, 142, "Desert"),
-    Station(41238, "Owtaid", "وتييد", 23.3956, 53.1028, 145, "Desert"),
-    Station(41240, "Qasyoura", "قصيورة", 22.8286, 54.8194, 95, "Desert"),
-    Station(41242, "Raknah", "ركنة", 24.3456, 55.7081, 282, "Mountain"),
-    Station(41267, "Ras Al Khaimah", "رأس الخيمة", 25.77, 55.94, 7, "Marine"),
-    Station(41243, "Ras Musherib", "رأس مشعيرب", 24.33, 51.65, 0, "Marine"),
-    Station(41246, "Saih Al Salem", "سيح السلم", 24.8275, 55.3119, 78, "Desert"),
-    Station(41269, "Shoukah", "شوكة", 25.11, 56.00, 232, "Mountain"),
-    Station(41248, "Sir Bani Yas", "صير بني ياس", 24.3169, 52.5978, 101, "Marine"),
-    Station(41249, "Sir Bu Nair", "صير بو نعير", 25.22, 54.2339, 4, "Marine"),
-    Station(41251, "Al Tawiyen", "الطويين", 25.56, 56.0703, 164, "Desert"),
-    Station(41252, "Um Azimul", "أم الزمول", 22.7142, 55.1386, 114, "Desert"),
-    Station(41253, "Um Ghafa", "أم غافة", 24.0667, 55.9333, 361, "Mountain"),
-    Station(41254, "Umm Al Quwain", "أم القيوين", 25.5333, 55.6583, 12, "Marine"),
-    Station(41255, "Yasat", "الياسات", 24.1722, 51.9883, 15, "Marine"),
+    # NCM network (Branch et al. 2021 / Zenodo 3894544). The numbers in that table (kept as ref) are not WMO station
+    # numbers: twelve of them are Omani stations in WMO block 41 (41256 is Muscat, 41254 Saiq, 41259 Jabal Shams...)
+    # and 41230-41239 are other UAE stations in the NCM's WIS2 reports (41230 is Al Dhaid). So a SYNOP is matched only
+    # by wmo, which is set only where the WIS2 report itself names the station at the same position.
+    Station(None, "Abu Al Bukhoosh", "أبو البخوش", 25.495, 53.146, 0, "Marine", ref=41274),
+    Station(None, "Ajman", "عجمان", 25.42, 55.40, 0, "Marine", ref=41258),
+    Station(None, "Al Ajban", "العجبان", 24.60, 54.90, 51, "Desert", ref=41260),
+    Station(None, "Al Aryam", "الأريام", 24.3083, 54.1719, 11, "Marine", ref=41202),
+    Station(41230, "Al Dhaid", "الذيد", 25.2369, 55.8169, 104, "Desert", ref=41203),
+    Station(None, "Al Ejeili", "العجيلي", 25.02, 54.10, 0, "Marine", ref=41256),
+    Station(None, "Al Faqa", "الفقع", 24.7189, 55.6214, 215, "Mountain", ref=41204),
+    Station(None, "Al Malaiha", "مليحة", 25.1306, 55.8881, 152, "Desert", ref=41209),
+    Station(None, "Al Qor", "القور", 24.9064, 56.1519, 228, "Mountain", ref=41212),
+    Station(None, "Al Rass", "الراس", 24.45, 54.30, 3, "Marine", ref=41259),
+    Station(41235, "Al Ruwais", "الرويس", 24.0833, 52.8497, 13, "Marine", ref=41214),
+    Station(None, "Al Shiweb", "الشويب", 24.7761, 55.7981, 292, "Mountain", ref=41215),
+    Station(None, "Al Shuaibah", "الشعيبة", 24.11, 55.60, 209, "Mountain", ref=41261),
+    Station(None, "Arylah", "أريله", 24.99, 54.20, 0, "Marine", ref=41262),
+    Station(41236, "Ashaab", "أشعب", 24.39, 54.80, 58, "Desert", ref=41264),
+    Station(None, "Dalma", "دلما", 24.4908, 52.2914, 10, "Marine", ref=41220),
+    Station(None, "Damsa", "دمسة", 24.18, 55.4133, 169, "Desert", ref=41221),
+    Station(None, "Dhudna", "ضدنا", 25.511, 56.325, 51, "Marine", ref=41223),
+    Station(None, "Falaj Al Moalla", "فلج المعلا", 25.3378, 55.8661, 96, "Desert", ref=41224),
+    Station(None, "Hamim", "حميم", 22.9736, 54.3028, 115, "Desert", ref=41225),
+    Station(None, "Hatta", "حتا", 24.811, 56.138, 304, "Mountain", ref=41226),
+    Station(None, "Jabal Hafeet", "جبل حفيت", 24.0567, 55.7753, 910, "Mountain", ref=41227),
+    Station(None, "Jabal Mebreh", "جبل مبرح", 25.6469, 56.1294, 1485, "Mountain", ref=41229),
+    Station(None, "Jabal Yanas", "جبل ينس", 25.73, 56.10, 684, "Mountain", ref=41266),
+    Station(None, "Khatam Al Shaklah", "خطم الشكلة", 24.2111, 55.9519, 406, "Mountain", ref=41230),
+    Station(41237, "Madinat Zayed", "مدينة زايد", 23.6817, 53.6986, 113, "Desert", ref=41231),
+    Station(None, "Makassib", "مكاسب", 24.666, 51.824, 0, "Marine", ref=41232),
+    Station(None, "Manama", "المنامة", 25.3853, 56.0081, 204, "Mountain", ref=41233),
+    Station(None, "Masafi", "مسافي", 25.4475, 56.1172, 453, "Mountain", ref=41234),
+    Station(None, "Mezaira", "مزيرعة", 23.145, 53.7786, 204, "Desert", ref=41235),
+    Station(None, "Mezyed", "مزيد", 24.0286, 55.8478, 316, "Mountain", ref=41236),
+    Station(None, "Mukhariz", "مخيرز", 22.9347, 52.8778, 142, "Desert", ref=41237),
+    Station(None, "Owtaid", "وتييد", 23.3956, 53.1028, 145, "Desert", ref=41238),
+    Station(None, "Qasyoura", "قصيورة", 22.8286, 54.8194, 95, "Desert", ref=41240),
+    Station(None, "Raknah", "ركنة", 24.3456, 55.7081, 282, "Mountain", ref=41242),
+    Station(None, "Ras Al Khaimah", "رأس الخيمة", 25.77, 55.94, 7, "Marine", ref=41267),
+    Station(None, "Ras Musherib", "رأس مشعيرب", 24.33, 51.65, 0, "Marine", ref=41243),
+    Station(None, "Saih Al Salem", "سيح السلم", 24.8275, 55.3119, 78, "Desert", ref=41246),
+    Station(None, "Shoukah", "شوكة", 25.11, 56.00, 232, "Mountain", ref=41269),
+    Station(None, "Sir Bani Yas", "صير بني ياس", 24.3169, 52.5978, 101, "Marine", ref=41248),
+    Station(None, "Sir Bu Nair", "صير بو نعير", 25.22, 54.2339, 4, "Marine", ref=41249),
+    Station(None, "Al Tawiyen", "الطويين", 25.56, 56.0703, 164, "Desert", ref=41251),
+    Station(41239, "Um Azimul", "أم الزمول", 22.7142, 55.1386, 114, "Desert", ref=41252),
+    Station(None, "Um Ghafa", "أم غافة", 24.0667, 55.9333, 361, "Mountain", ref=41253),
+    Station(None, "Umm Al Quwain", "أم القيوين", 25.5333, 55.6583, 12, "Marine", ref=41254),
+    Station(None, "Yasat", "الياسات", 24.1722, 51.9883, 15, "Marine", ref=41255),
+    # NCM automatic stations that report hourly on WIS2 (ncm_synop.py) and are not in the table above
+    Station(41231, "Al Jazeera (Liwa)", "الجزيرة (ليوا)", 23.2911, 52.2889, 70, "Desert"),
+    Station(41232, "Al Arad", "العراد", 23.8447, 55.5242, 180, "Desert"),
+    Station(41233, "Al Ghuwaifat", "الغويفات", 24.1211, 51.6269, 45, "Desert"),
+    Station(41234, "Al Khaznah", "الخزنة", 24.1247, 55.1133, 170, "Desert"),
 ]
 ISLANDS = {"Abu Al Bukhoosh", "Dalma", "Dalma Airport", "Sir Bani Yas", "Sir Bani Yas Airport",
            "Sir Bu Nair", "Yasat", "Makassib", "Al Aryam", "Arylah", "Al Ejeili"}

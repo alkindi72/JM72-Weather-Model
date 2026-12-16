@@ -25,6 +25,28 @@ DIR_EN = ["northerly", "north-easterly", "easterly", "south-easterly", "southerl
 # At or below it the warning is not issued, and one already issued is withdrawn. Change it here, or set the
 # environment variable WARN_MIN_CHANCE on the server, to move the line for every warning type at once.
 WARN_MIN_CHANCE = float(os.getenv("WARN_MIN_CHANCE", "40"))
+# The same line for one warning type only, e.g. WARN_MIN_CHANCE_FOG=20 on the server, or a value written here.
+# Empty: every type uses WARN_MIN_CHANCE. The calibrated chance cannot reach 40 % everywhere: with calibration.json
+# of Dec 2026 fog tops out near 36 % on the coast and dust near 19 %, so those warnings come only from the airport
+# observations unless their line is set lower (README, "Warning lines per hazard").
+WARN_MIN_CHANCE_BY_KIND: Dict[str, float] = {
+    k: float(os.environ[f"WARN_MIN_CHANCE_{k.upper()}"]) for k in ("fog", "storm", "rain", "dust")
+    if os.getenv(f"WARN_MIN_CHANCE_{k.upper()}", "").strip()
+}
+# A warning issued from the model with a chance below this line is shown at the yellow level at most ("possible"),
+# whatever its severity; orange and red need this chance or an observation. With the default lines (40) nothing
+# changes, since nothing below 40 % is issued; it matters once a type's line is set lower.
+WARN_FULL_LEVEL_CHANCE = float(os.getenv("WARN_FULL_LEVEL_CHANCE", "40"))
+# model agreement per hazard (columns from app.build_frame): at least this many models, or all when fewer are used
+AGREE_COL = {"fog": "Agree Fog", "storm": "Agree Storm", "rain": "Agree Rain", "dust": "Agree Dust", "wind": "Agree Wind"}
+AGREE_MIN = 2
+
+
+def min_chance_for(kind: str, override: Optional[float] = None) -> float:
+    """Issue line (percent) of one warning type: the caller's value, else WARN_MIN_CHANCE_BY_KIND, else WARN_MIN_CHANCE."""
+    if override is not None:
+        return float(override)
+    return float(WARN_MIN_CHANCE_BY_KIND.get(kind, WARN_MIN_CHANCE))
 
 LEVEL = {1: ("🟡", "أصفر", "Yellow", "#ca8a04"), 2: ("🟠", "برتقالي", "Orange", "#ea580c"), 3: ("🔴", "أحمر", "Red", "#dc2626")}
 
@@ -152,7 +174,7 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                   lang: str, observed_storm: bool = False, fog_now_sectors: Optional[Set[str]] = None,
                   vis_from_dust=None, min_chance: Optional[float] = None,
                   withdrawn: Optional[List[Dict]] = None, fog_obs: Optional[Dict[str, Dict]] = None,
-                  fog_cleared: Optional[Dict[str, Dict]] = None) -> List[Dict]:
+                  fog_cleared: Optional[Dict[str, Dict]] = None, fog_likely: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     """df needs TS (hourly timestamps), Station, Sector and the hazard columns.
 
     A sector is warned only when the hazard's chance there is above min_chance (WARN_MIN_CHANCE by default);
@@ -162,33 +184,51 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
     fog_obs: {sector: airport report} from airport_fog.status()["fog"]. Fog observed there is warned now, with
     the measured visibility, even when the model shows no fog at all. fog_cleared: {sector: report} from
     airport_fog.status()["cleared"]; a fog warning those sectors no longer get is withdrawn at once, with the
-    visibility the airport now reports. fog_now_sectors (a plain set of sectors) is still accepted."""
-    min_chance = WARN_MIN_CHANCE if min_chance is None else float(min_chance)
+    visibility the airport now reports. fog_now_sectors (a plain set of sectors) is still accepted.
+
+    fog_likely: {sector: airport report} from airport_fog.status()["likely"]: the airport shows the signs that come
+    before fog (air almost saturated, calm, falling visibility or patches of fog). Those sectors get a yellow fog
+    warning for the next hours, with the measured values, whatever the model chance.
+
+    The issue line is per type (min_chance_for); min_chance, when given, is used for every type. Model rows count
+    for a hazard only where at least AGREE_MIN of the models agree on that hazard (AGREE_COL); a table without
+    those columns falls back to the single "Agreement" column."""
     obs_map: Dict[str, Dict] = dict(fog_obs or {})
     for s_ in fog_now_sectors or ():
         obs_map.setdefault(s_, {})
+    likely_map: Dict[str, Dict] = {k_: v_ for k_, v_ in (fog_likely or {}).items() if k_ not in obs_map}
     out = []
     if df is None or df.empty or "TS" not in df:
         return out
-    base = df[df["Agreement"] >= 2] if "Agreement" in df else df
-    base = base[base["TS"] >= now.floor("h")]
+    future = df[df["TS"] >= now.floor("h")]
+    generic = future[future["Agreement"] >= 2] if "Agreement" in future else future
     for kind, (col, thr, lead, t_ar, t_en, icon) in HAZARDS.items():
+        k_min = min_chance_for(kind, min_chance)
+        a_col = AGREE_COL.get(kind)
+        if a_col and a_col in future:
+            need = future["ModelsUsed"].clip(upper=AGREE_MIN) if "ModelsUsed" in future else AGREE_MIN
+            base = future[future[a_col] >= need]
+        else:
+            base = generic
         if col not in base:
             continue
         areas, keys, starts, ends, peaks, rows, chances = [], [], [], [], [], [], []
         low_keys, low_starts, low_ends, low_chances = [], [], [], []
         now_flag = False
         seen_obs: List[Dict] = []             # airport reports behind the observed areas
+        likely_obs: List[Dict] = []           # airport reports showing fog about to form
         model_areas = 0                       # areas warned from the model window
+        model_chances: List[float] = []       # chances of the areas warned from the model
         for sector in sector_map:
             part = base[base["Sector"] == sector]
             obs = obs_map.get(sector) if kind == "fog" else None
-            if part.empty and obs is None:
+            pre = likely_map.get(sector) if kind == "fog" else None
+            if part.empty and obs is None and pre is None:
                 continue
             s_thr = FOG_SECTOR_THRESHOLD.get(sector, thr) if kind == "fog" else thr
             series = part.groupby("TS")[col].max() if not part.empty else pd.Series(dtype=float)
             win = _window(series, s_thr, now, lead) if not series.empty else None
-            if not win and obs is None:
+            if not win and obs is None and pre is None:
                 continue
             if win:
                 start, last = win
@@ -205,7 +245,21 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                 last = max(last, _obs_hold_end(now) - pd.Timedelta(hours=1))
                 seen_obs.append(obs)
             ch = chance_of(kind, w, s_peak) if win else None
-            if ch is not None and ch <= min_chance and not seen:
+            if pre is not None and not seen and (ch is None or ch <= k_min):
+                # the airport shows the signs that come before fog: warn now (yellow) for the next hours
+                start, last = min(start, now), max(last, _obs_hold_end(now) - pd.Timedelta(hours=1))
+                if not win:
+                    w = part.iloc[0:0]
+                likely_obs.append(pre)
+                areas.append(sector if lang == "ar" else sector_en.get(sector, sector))
+                keys.append(sector)
+                starts.append(start)
+                ends.append(last + pd.Timedelta(hours=1))
+                peaks.append(s_peak)
+                rows.append(w)
+                chances.append(ch)
+                continue
+            if ch is not None and ch <= k_min and not seen:
                 low_keys.append(sector)
                 low_starts.append(start)
                 low_ends.append(last + pd.Timedelta(hours=1))
@@ -222,6 +276,8 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                 now_flag = True
             else:
                 model_areas += 1
+                if ch is not None:
+                    model_chances.append(ch)
         gone = [s_ for s_ in (fog_cleared or {}) if kind == "fog" and s_ in sector_map and s_ not in keys]
         if gone and withdrawn is not None:    # the airports cleared: withdraw the fog warning there now
             vis = [fog_cleared[s_].get("vis_m") for s_ in gone if fog_cleared[s_].get("vis_m") is not None]
@@ -234,7 +290,7 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
             low_chances = [low_chances[i] for i in keep]
         if low_keys and withdrawn is not None:
             withdrawn.append({"kind": kind, "keys": low_keys, "start": min(low_starts), "end": max(low_ends),
-                              "chance": int(round(max(low_chances))), "min_chance": min_chance})
+                              "chance": int(round(max(low_chances))), "min_chance": k_min})
         if not areas:
             continue
         w = pd.concat(rows)
@@ -249,12 +305,20 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                     continue                  # sector given without its report (fog_now_sectors)
                 level = max(level, _obs_level(o.get("vis_m")))
                 details.append(_obs_line(o, ar))
+            for o in likely_obs:
+                details.append(_pre_line(o, ar))
+            if likely_obs:
+                details.append("متوقع تكوّن الضباب وانخفاض مدى الرؤية الأفقية إلى أقل من 1 كم خلال الساعات القادمة" if ar
+                               else "Fog expected to form, with horizontal visibility falling below 1 km in the coming hours")
             if model_areas:
                 vis = {3: ("أقل من 200 م (ضباب كثيف)", "below 200 m (dense fog)"), 2: ("200 إلى 500 م", "200 to 500 m"),
                        1: ("500 م إلى 1 كم", "500 m to 1 km")}[m_level]
                 details.append(("مدى الرؤية الأفقية: قد ينخفض إلى " + vis[0]) if ar else ("Horizontal visibility: may fall to " + vis[1]))
             details.append("الرياح: خفيفة متغيرة الاتجاه" if ar else "Wind: light and variable")
-            if any(o.get("icao") for o in seen_obs):
+            if likely_obs and not any(o.get("icao") for o in seen_obs):
+                details.append("مصدر التحذير: مؤشرات تسبق تكوّن الضباب في تقارير المطارات (METAR)" if ar
+                               else "Source: signs that come before fog in airport reports (METAR)")
+            elif any(o.get("icao") for o in seen_obs):
                 if model_areas:
                     details.append("مصدر التحذير: رصد فعلي من تقارير المطارات (METAR)، وتوقعات النماذج لبقية المناطق" if ar
                                    else "Source: observed in airport reports (METAR), and the model forecast for the other areas")
@@ -294,6 +358,8 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
             level = 3 if peak >= 60 else (2 if peak >= 50 else 1)
             if "Shamal Index" in w and float(w["Shamal Index"].max()) >= 30:
                 details.append("قد تثير الغبار والأتربة وتخفض مدى الرؤية" if ar else "May raise dust and reduce visibility")
+        if not now_flag and model_chances and max(model_chances) < WARN_FULL_LEVEL_CHANCE:
+            level = 1                         # issued on a modest chance: "possible", yellow at most
         wt = _wind_text(w, lang)
         if wt and kind != "fog":
             details.insert(0 if kind == "wind" else len(details), wt)
@@ -318,6 +384,28 @@ def _obs_hold_end(now: pd.Timestamp) -> pd.Timestamp:
     if now.hour < FOG_OBS_MORNING_END - 1:
         end = max(end, now.normalize() + pd.Timedelta(hours=FOG_OBS_MORNING_END))
     return end
+
+
+def _pre_line(o: Dict, ar: bool) -> str:
+    """'مؤشرات تكوّن الضباب في مطار البطين الساعة 06:30: الحرارة 20° ونقطة الندى 19° (رطوبة 94٪)، الرياح 0 عقدة، الرؤية 4.5 كم'"""
+    t = str(o.get("obs_time") or "")[11:16]
+    vis = o.get("vis_m")
+    parts_ar, parts_en = [], []
+    if o.get("temp_c") is not None and o.get("dew_c") is not None:
+        rh = f" (رطوبة {o['rh']}٪)" if o.get("rh") is not None else ""
+        parts_ar.append(f"الحرارة {o['temp_c']:.0f}° ونقطة الندى {o['dew_c']:.0f}°{rh}")
+        parts_en.append(f"temperature {o['temp_c']:.0f}°C, dew point {o['dew_c']:.0f}°C" + (f" (humidity {o['rh']}%)" if o.get("rh") is not None else ""))
+    if o.get("wind_kt") is not None:
+        parts_ar.append(f"الرياح {o['wind_kt']:.0f} عقدة")
+        parts_en.append(f"wind {o['wind_kt']:.0f} kt")
+    if vis is not None:
+        parts_ar.append(f"الرؤية {vis / 1000:.1f} كم")
+        parts_en.append(f"visibility {vis / 1000:.1f} km")
+    if o.get("wx"):
+        parts_en.append(o["wx"])
+    if ar:
+        return f"مؤشرات تكوّن الضباب في {o.get('name_ar') or o.get('icao')}" + (f" الساعة {t}" if t else "") + ": " + "، ".join(parts_ar)
+    return f"Signs of fog forming at {o.get('name_en') or o.get('icao')}" + (f" at {t}" if t else "") + ": " + ", ".join(parts_en)
 
 
 def _obs_level(vis_m: Optional[int]) -> int:

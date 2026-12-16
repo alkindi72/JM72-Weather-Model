@@ -33,6 +33,7 @@ import dashboard_ai
 import terrain_ai
 import warnings_ai
 import airport_fog
+import ncm_synop
 import warn_archive
 import forecast_feed
 import om_guard
@@ -741,22 +742,36 @@ def observed_fog_stations() -> set:
     return fogged
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def ncm_station_reports() -> List[Dict]:
+    """Hourly reports of the NCM automatic stations from the WMO WIS2 global cache (ncm_synop.py)."""
+    return ncm_synop.fetch(requests.get, datetime.now(timezone.utc))
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def airport_fog_status() -> Dict[str, Dict[str, Dict]]:
     """Fog observed now at the UAE airports, per warning area (see airport_fog.py), from the METAR and SPECI
     reports of the last few hours. It drives the fog warnings: fog seen at an airport is warned at once, and the
     warning is withdrawn when the airports clear."""
-    empty: Dict[str, Dict[str, Dict]] = {"fog": {}, "cleared": {}, "likely": {}}
     try:
         r = requests.get("https://aviationweather.gov/api/data/metar",
                          params={"ids": ",".join(airport_fog.AIRPORTS), "format": "json", "hours": airport_fog.LOOKBACK_H},
                          timeout=15)
         if r.status_code != 200:
-            return empty
+            raise ValueError(r.status_code)
         data = r.json()
-        return airport_fog.status(data if isinstance(data, list) else [], utc_now() + timedelta(hours=4))
+        st_ = airport_fog.status(data if isinstance(data, list) else [], utc_now() + timedelta(hours=4))
     except Exception:
-        return empty
+        st_ = {"fog": {}, "cleared": {}, "likely": {}}
+    # inland areas: the NCM automatic stations (ncm_synop.py), where no airport already speaks for the area
+    if airport_fog.PRECURSOR_ON:
+        try:
+            for area, s_ in ncm_synop.status(ncm_station_reports(), utc_now() + timedelta(hours=4))["likely"].items():
+                if area not in st_["fog"] and area not in st_["cleared"] and area not in st_["likely"]:
+                    st_["likely"][area] = s_
+        except Exception:
+            pass
+    return st_
 
 
 TS_PATTERN = re.compile(r"(?:^|\s)(?:[+-]|VC)?(?:TS[A-Z]*|\S*CB\b|\S*TCU\b)")
@@ -2638,7 +2653,7 @@ def fetch_metar() -> Tuple[bool, Any]:
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def fetch_synop() -> Tuple[bool, Any]:
+def fetch_ogimet_synop() -> Tuple[bool, Any]:
     """Latest SYNOP reports (WMO block 41) from Ogimet, decoded for UAE stations."""
     end = utc_now()
     begin = end - timedelta(hours=7)
@@ -2654,6 +2669,17 @@ def fetch_synop() -> Tuple[bool, Any]:
         return True, stations_ai.parse_ogimet(response.text, wanted)
     except Exception as exc:
         return False, str(exc)
+
+
+def fetch_synop() -> Tuple[bool, Any]:
+    """Latest SYNOP per station: the NCM's own hourly WIS2 reports first, then Ogimet for any other station."""
+    wis2 = ncm_synop.latest_station_obs(ncm_station_reports())
+    o_ok, ogi = fetch_ogimet_synop()
+    merged: Dict[int, Dict] = dict(ogi) if o_ok and isinstance(ogi, dict) else {}
+    merged.update(wis2)
+    if not merged:
+        return False, ogi if not o_ok else "no reports"
+    return True, merged
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -2969,17 +2995,18 @@ if _PAGE == "stations":
 
         with st.expander(tr("مصادر البيانات ومنهجية المقارنة", "Data sources and method")):
             st.markdown(tr(
-                "- **قائمة المحطات**: 18 محطة ينشرها المركز الوطني للأرصاد على نظام المعلومات WIS2 التابع للمنظمة العالمية للأرصاد الجوية كل 3 ساعات، "
-                "ومحطات المطارات بأرقامها في سجلات المعايير المناخية للمنظمة (NOAA/NCEI)، وشبكة المركز الوطني المنشورة في دراسة Branch وآخرين (2021) بأرقام بصيغة WMO.\n"
-                "- **الرصد الحي**: تقارير METAR للمطارات من aviationweather.gov كل 10 دقائق، وتقارير SYNOP من Ogimet عند توفرها. "
+                "- **قائمة المحطات**: محطات المطارات بأرقامها في سجلات المعايير المناخية للمنظمة العالمية للأرصاد الجوية (NOAA/NCEI)، "
+                "والمحطات الآلية التي ينشر المركز الوطني للأرصاد تقاريرها كل ساعة على نظام WIS2 بأرقامها ومواقعها، وشبكة المركز الوطني المنشورة في دراسة Branch وآخرين (2021). "
+                "أرقام تلك الدراسة ليست أرقام WMO (بعضها أرقام محطات عُمانية)، فلا يُطابق بها أي رصد.\n"
+                "- **الرصد الحي**: تقارير METAR للمطارات من aviationweather.gov كل 10 دقائق، وتقارير SYNOP للمحطات الآلية من المخزن العام لنظام WIS2 كل ساعة، وتقارير SYNOP من Ogimet عند توفرها. "
                 "تُعدّ القراءة حية إذا لم يمض عليها أكثر من 3.5 ساعات.\n"
                 "- **تقدير النموذج**: للمحطات التي لا يتوفر لها رصد حي تُعرض قيم النموذج العددي عند موقع المحطة نفسه، وتظهر باهتة على الخريطة.\n"
                 "- **خطأ النموذج**: قيمة النموذج الحالية ناقص الرصد في المحطة نفسها. الموجب يعني أن النموذج أدفأ من الواقع.\n"
                 "- **التوقع المصحَّح**: يُطرح خطأ النموذج الحالي من توقع الساعات القادمة ويتلاشى التصحيح خطياً خلال 12 ساعة.\n"
                 "- أسماء عربية لأربع محطات (العجيلي، دمسة، قصيورة، رأس مشعيرب) مكتوبة بالنقل الصوتي ويُستحسن التحقق منها.",
-                "- **Station list**: the 18 stations NCM publishes to the WMO WIS2 system every 3 hours, airport stations with their WMO numbers from WMO climate-normals records (NOAA/NCEI), "
-                "and the NCM network listed in Branch et al. (2021) with WMO-format numbers.\n"
-                "- **Live observations**: airport METAR from aviationweather.gov every 10 minutes, and SYNOP from Ogimet when available. A reading counts as live if under 3.5 hours old.\n"
+                "- **Station list**: airport stations with their WMO numbers from WMO climate-normals records (NOAA/NCEI), the automatic stations whose hourly reports NCM publishes on WMO WIS2, "
+                "with their numbers and positions, and the NCM network listed in Branch et al. (2021). That study's numbers are not WMO numbers (some are Omani stations), so no report is matched by them.\n"
+                "- **Live observations**: airport METAR from aviationweather.gov every 10 minutes, hourly SYNOP of the automatic stations from the WIS2 global cache, and SYNOP from Ogimet when available. A reading counts as live if under 3.5 hours old.\n"
                 "- **Model estimate**: where no live report exists, model values at the station's own position are shown, faded on the map.\n"
                 "- **Model error**: model value now minus the observation at the same station; positive means the model is warmer.\n"
                 "- **Corrected outlook**: the current error is removed from the next hours' forecast, fading linearly over 12 hours.",

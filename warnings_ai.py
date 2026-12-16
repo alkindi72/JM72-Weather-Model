@@ -319,8 +319,16 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                 details.append(("مدى الرؤية الأفقية: قد ينخفض إلى " + vis[0]) if ar else ("Horizontal visibility: may fall to " + vis[1]))
             details.append("الرياح: خفيفة متغيرة الاتجاه" if ar else "Wind: light and variable")
             if likely_obs and not any(o.get("icao") for o in seen_obs):
-                details.append("مصدر التحذير: مؤشرات تسبق تكوّن الضباب في تقارير المطارات (METAR)" if ar
-                               else "Source: signs that come before fog in airport reports (METAR)")
+                n_syn = sum(1 for o in likely_obs if o.get("source") == "synop")
+                if n_syn == len(likely_obs):
+                    src = ("محطات الأرصاد الآلية للمركز الوطني للأرصاد (SYNOP)", "automatic stations of the National Center of Meteorology (SYNOP)")
+                elif n_syn:
+                    src = ("تقارير المطارات (METAR) ومحطات الأرصاد الآلية للمركز الوطني للأرصاد (SYNOP)",
+                           "airport reports (METAR) and automatic stations of the National Center of Meteorology (SYNOP)")
+                else:
+                    src = ("تقارير المطارات (METAR)", "airport reports (METAR)")
+                details.append(f"مصدر التحذير: مؤشرات تسبق تكوّن الضباب في {src[0]}" if ar
+                               else f"Source: signs that come before fog in {src[1]}")
             elif any(o.get("icao") for o in seen_obs):
                 if model_areas:
                     details.append("مصدر التحذير: رصد فعلي من تقارير المطارات (METAR)، وتوقعات النماذج لبقية المناطق" if ar
@@ -406,6 +414,9 @@ def _pre_line(o: Dict, ar: bool) -> str:
         parts_en.append(f"visibility {vis / 1000:.1f} km")
     if o.get("wx"):
         parts_en.append(o["wx"])
+    if o.get("source") == "synop":
+        parts_ar.append("محطة آلية لا تقيس الرؤية")
+        parts_en.append("automatic station without a visibility sensor")
     if ar:
         return f"مؤشرات تكوّن الضباب في {o.get('name_ar') or o.get('icao')}" + (f" الساعة {t}" if t else "") + ": " + "، ".join(parts_ar)
     return f"Signs of fog forming at {o.get('name_en') or o.get('icao')}" + (f" at {t}" if t else "") + ": " + ", ".join(parts_en)

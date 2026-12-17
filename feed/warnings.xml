@@ -5,16 +5,8 @@
 <link>https://jm72-weather-model.onrender.com</link>
 <description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Wed, 16 Dec 2026 11:01:59 +0400</lastBuildDate>
+<lastBuildDate>Thu, 17 Dec 2026 17:02:12 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
-<item>
-<title>إلغاء: 🟠 تحذير غبار (1)، المستوى برتقالي: الجبال الشرقية، المنطقة الوسطى، العين</title>
-<link>https://jm72-weather-model.onrender.com/?p=control</link>
-<guid isPermaLink="false">71wm-2026-12-dust-1-u0-x</guid>
-<pubDate>Mon, 14 Dec 2026 17:00:00 +0400</pubDate>
-<category>dust</category>
-<description>تحذير غبار (1)&lt;br/&gt;المستوى: برتقالي&lt;br/&gt;المناطق: الجبال الشرقية، المنطقة الوسطى، العين&lt;br/&gt;يبدأ: الاثنين 14 ديسمبر 2026، الساعة 14:00&lt;br/&gt;ينتهي: الاثنين 14 ديسمبر 2026، الساعة 17:00&lt;br/&gt;الخصائص:&lt;br/&gt;• مدى الرؤية الأفقية: قد ينخفض إلى نحو 1 كم&lt;br/&gt;• تركيز الغبار قرب السطح حتى 735 ميكروغرام/م³&lt;br/&gt;• الرياح: غربية بسرعة 10–15 كم/س&lt;br/&gt;• الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو 10٪&lt;br/&gt;الحالة: أُلغي&lt;br/&gt;وقت الإلغاء: الاثنين 14 ديسمبر 2026، الساعة 17:00&lt;br/&gt;سبب الإلغاء: انخفض الاحتمال الفعلي لحدوثها إلى نحو 9٪، وهو لا يتجاوز حد إصدار التحذير (40٪)</description>
-</item>
 </channel>
 </rss>

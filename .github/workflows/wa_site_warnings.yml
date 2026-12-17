@@ -1,0 +1,79 @@
+name: 71WM Site warnings to WhatsApp
+
+# Sends the warnings the site itself publishes (feed/warnings.json on the warnings-archive branch) to WhatsApp,
+# so a WhatsApp message always matches the site: same number, level, areas, start, end and measured values.
+# Runs right after each feed build, which follows the hourly visit started by the external pinger, so it does
+# not depend on GitHub's own schedule. See wa_site_warnings.py and ALERTS_WHATSAPP.md.
+#
+# Stays in trial mode (shows the messages in the run Summary, sends nothing) until the repository variable
+# WA_SITE_LIVE is set to true. It does not use ALERT_LIVE, so the separate model-based alert_service.py
+# (auto_alert.yml) keeps its own trial/live switch and the two never send the same warning twice by accident.
+on:
+  workflow_run:
+    workflows: ['71wm Warnings feed (RSS / JSON)']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Trial: show the messages without sending'
+        type: boolean
+        default: true
+
+concurrency:
+  group: whatsapp-site-warnings
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DRY: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run && 'true' || 'false') || (vars.WA_SITE_LIVE == 'true' && 'false' || 'true') }}
+    steps:
+      - name: Checkout the sender
+        uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: wa_site_warnings.py
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the warnings feed
+        uses: actions/checkout@v4
+        with:
+          ref: warnings-archive
+          path: archive
+          sparse-checkout: feed
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # What each recipient was already sent (so nothing is ever repeated). Trial and live keep separate memories.
+      - name: Restore sent memory
+        uses: actions/cache/restore@v4
+        with:
+          path: wa_site_state.json
+          key: wa-site-${{ env.DRY == 'true' && 'trial' || 'live' }}-${{ github.run_id }}
+          restore-keys: wa-site-${{ env.DRY == 'true' && 'trial' || 'live' }}-
+
+      - name: Send new site warnings
+        env:
+          ALERT_DRY_RUN: ${{ env.DRY }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
+          ALERT_WHATSAPP_TO: ${{ secrets.ALERT_WHATSAPP_TO }}
+          WHATSAPP_TEMPLATE: ${{ vars.WHATSAPP_TEMPLATE }}
+          WHATSAPP_LANG: ${{ vars.WHATSAPP_LANG }}
+        run: python src/wa_site_warnings.py --feed archive/feed/warnings.json --state wa_site_state.json
+
+      - name: Save sent memory
+        if: always() && hashFiles('wa_site_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: wa_site_state.json
+          key: wa-site-${{ env.DRY == 'true' && 'trial' || 'live' }}-${{ github.run_id }}

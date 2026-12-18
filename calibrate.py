@@ -347,7 +347,9 @@ def add_cams(idx: pd.DataFrame, cams: pd.DataFrame) -> Tuple[pd.DataFrame, str]:
     d["dust_wind_i"] = d["dust_i"]
     d["dust_cams_i"] = d["cams_dust"].map(lambda c: terrain_ai.cams_dust_index(None if pd.isna(c) else float(c)))
     has = d["cams_dust"].notna()
-    d.loc[has, "dust_i"] = [terrain_ai.dust_combined(float(l), float(c))[0] for l, c in zip(d.loc[has, "dust_wind_i"], d.loc[has, "cams_dust"])]
+    ws = d["ws10"] if "ws10" in d else pd.Series(None, index=d.index)
+    d.loc[has, "dust_i"] = [terrain_ai.dust_combined(float(l), float(c), None if pd.isna(w) else float(w))[0]
+                            for l, c, w in zip(d.loc[has, "dust_wind_i"], d.loc[has, "cams_dust"], ws[has])]
     return d.drop(columns=["cams_dust", "cams_aod"]), "wind+cams"
 
 
@@ -381,7 +383,7 @@ def indices(fc: pd.DataFrame, profiles: Dict[str, Dict]) -> pd.DataFrame:
         res = terrain_ai.evaluate(fp, v, hour.hour, hour.month)
         rows.append({"station": rec["station"], "hour": hour, "storm_i": res["storm"],
                      "rain_i": terrain_ai.rain_prob(res["storm"], v["precip_prob"], res["kous_drizzle"], fp["lat"], fp["lon"]),
-                     "fog_i": res["fog"], "dust_i": res["shamal"], "kous_i": res["kous"], "cls": terrain_ai.station_class(fp)})
+                     "fog_i": res["fog"], "dust_i": res["shamal"], "kous_i": res["kous"], "ws10": ws, "cls": terrain_ai.station_class(fp)})
     return pd.DataFrame(rows)
 
 

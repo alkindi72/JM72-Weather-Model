@@ -508,6 +508,14 @@ def explain(keys: List[str], lang: str) -> str:
 # Dust from two sources: lifted locally by the wind (shamal index) or carried in (CAMS concentration)
 # ---------------------------------------------------------------------------
 CAMS_MID = 300.0     # µg/m³ near the surface ≈ 3–4 km visibility (D'Almeida 1986): the 50 % point
+# CAMS dust counts in full only when the 10 m wind can keep it in the air near the ground. Airport reports of
+# 16–18 Dec 2026 (8 airports, 923 forecast–report pairs, 14 dust reports): every dust report came with a forecast
+# wind of 24 km/h or more, while CAMS at 400–1000 µg/m³ with lighter wind (Al Ain all day on the 18th) brought
+# visibility of 9–10 km and no dust. Below CAMS_WIND_LOW only CAMS_CALM_SHARE of the CAMS part is kept, rising
+# linearly to all of it at CAMS_WIND_FULL. The share in calm air keeps dust carried in on still days (haze).
+CAMS_WIND_LOW = 15.0    # km/h
+CAMS_WIND_FULL = 25.0   # km/h
+CAMS_CALM_SHARE = 0.3
 
 
 def cams_dust_index(conc: Optional[float]) -> float:
@@ -517,9 +525,19 @@ def cams_dust_index(conc: Optional[float]) -> float:
     return float(100.0 / (1.0 + math.exp(-3.0 * (math.log(conc) - math.log(CAMS_MID)))))
 
 
-def dust_combined(local: float, conc: Optional[float]) -> Tuple[float, bool]:
-    """Either source can bring dust: P = 1 − (1 − P_local)(1 − P_advected). Returns (index, advected dominates)."""
-    a = cams_dust_index(conc)
+def cams_wind_share(wind: Optional[float]) -> float:
+    """Share (0-1) of the CAMS dust chance that counts at this 10 m wind (km/h); all of it when the wind is unknown."""
+    if wind is None or wind != wind:
+        return 1.0
+    ramp = min(1.0, max(0.0, (float(wind) - CAMS_WIND_LOW) / (CAMS_WIND_FULL - CAMS_WIND_LOW)))
+    return CAMS_CALM_SHARE + (1.0 - CAMS_CALM_SHARE) * ramp
+
+
+def dust_combined(local: float, conc: Optional[float], wind: Optional[float] = None) -> Tuple[float, bool]:
+    """Either source can bring dust: P = 1 − (1 − P_local)(1 − P_advected). Returns (index, advected dominates).
+
+    wind (km/h, 10 m) scales the CAMS part with cams_wind_share; without it CAMS counts in full."""
+    a = cams_dust_index(conc) * cams_wind_share(wind)
     comb = 100.0 * (1.0 - (1.0 - local / 100.0) * (1.0 - a / 100.0))
     return float(min(100.0, comb)), a >= 15.0 and a > local
 
@@ -551,7 +569,7 @@ def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: 
            "rain": rain_prob(res["storm"], precip_prob, res["kous_drizzle"], lat, lon), "why": res["why"],
            "dust_wind": res["shamal"], "fog_pot": res["fog_pot"]}
     if dust_ext is not None:
-        out["dust"], adv = dust_combined(res["shamal"], dust_ext)
+        out["dust"], adv = dust_combined(res["shamal"], dust_ext, wind)
         if adv:
             out["why"] = {**out["why"], "shamal": ["advected"] + [k for k in out["why"].get("shamal", []) if k != "advected"]}
     # The physical risk index (0-100) stays the main value: maps, colours and warning thresholds use it.

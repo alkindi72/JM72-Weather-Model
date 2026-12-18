@@ -5,14 +5,14 @@
 <link>https://jm72-weather-model.onrender.com</link>
 <description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Fri, 18 Dec 2026 09:02:04 +0400</lastBuildDate>
+<lastBuildDate>Fri, 18 Dec 2026 10:02:03 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
 <item>
 <title>تحديث: 🟠 تحذير اضطراب بحر (1)، المستوى برتقالي: عرض الخليج العربي</title>
 <link>https://jm72-weather-model.onrender.com/?p=control</link>
 <guid isPermaLink="false">71wm-2026-12-sea-1-u1</guid>
-<pubDate>Fri, 18 Dec 2026 09:00:00 +0400</pubDate>
+<pubDate>Fri, 18 Dec 2026 10:00:00 +0400</pubDate>
 <category>sea</category>
 <description>تحذير اضطراب بحر (1)&lt;br/&gt;المستوى: برتقالي&lt;br/&gt;المناطق: عرض الخليج العربي&lt;br/&gt;يبدأ: الجمعة 18 ديسمبر 2026، الساعة 12:00&lt;br/&gt;ينتهي: الأحد 20 ديسمبر 2026، الساعة 00:00&lt;br/&gt;الخصائص:&lt;br/&gt;• ارتفاع الموج: 4–6 قدم (1.2–2.0 م)&lt;br/&gt;• فترة الموج: 5 ثوانٍ&lt;br/&gt;• الرياح: شمالية غربية بسرعة 30–45 كم/س، تصل على شكل هبات إلى 63 كم/س&lt;br/&gt;الحالة: ساري&lt;br/&gt;عدد التحديثات: 1</description>
 </item>

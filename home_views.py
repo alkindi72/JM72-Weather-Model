@@ -120,9 +120,11 @@ function sun(lat,lon,iso){const d=new Date(iso+'+04:00');const doy=Math.floor((d
 function S(){const c=P.cities[ci];const g=(a)=>a[k]==null?0:a[k];
  return {c,t:g(c.t),f:g(c.f),w:g(c.w),gs:g(c.g),d:g(c.d),h:g(c.h),storm:g(c.storm),rain:g(c.rain),fog:g(c.fog),dust:g(c.dust),kous:g(c.kous),
   sun:sun(c.lat,c.lon,P.iso[k])};}
+// "dust and fresh winds" only when the wind is fresh: high dust in a light wind is dust carried in, shown as suspended dust
+function windy(s){return (s.w||0)>=25||(s.gs||0)>=40;}
 function cond(s){const night=s.sun.el<-4;
  if(s.storm>=55)return ['⛈️',T.storm];if(s.rain>=50)return ['🌧️',T.rain];if(s.fog>=55)return ['🌫️',T.fog];
- if(s.dust>=60)return ['🌪️',T.dust];if(s.fog>=35)return ['🌫️',T.mist];if(s.dust>=40)return ['🌫️',T.haze];
+ if(s.dust>=60&&windy(s))return ['🌪️',T.dust];if(s.fog>=35)return ['🌫️',T.mist];if(s.dust>=40)return ['🌫️',T.haze];
  if(s.kous>=50)return ['☁️',T.kous];if(s.h>=85||s.rain>=30||s.storm>=30)return [night?'☁️':'⛅',T.pc];
  return night?['🌙',T.clearN]:['☀️',T.clear];}
 function mix(a,b,t){return a.map((v,i)=>Math.round(v+(b[i]-v)*t));}
@@ -239,13 +241,17 @@ function typeAI(txt){const el=document.getElementById('ai');clearInterval(typer)
  typer=setInterval(()=>{i+=2;el.innerHTML='🧠 '+txt.slice(0,i)+(i<txt.length?"<span class='cur'></span>":'');if(i>=txt.length){clearInterval(typer);el.style.minHeight='';}},14);}
 function narrative(s){const c=cond(s);const parts=[];const when=k===0?(AR?'الآن':'Right now'):(AR?`${dayWord(k)} الساعة ${P.times[k]}`:`${dayWord(k)} at ${P.times[k]}`);
  if(AR){parts.push(`${when} في ${s.c.name}: ${c[1]} و${tempWord(s.f)}، والحرارة ${Math.round(s.t)}° والإحساس ${Math.round(s.f)}°.`);
-  parts.push(`الرياح ${dirName(s.d)} ${Math.round(s.w)} كم/س`+(s.gs>=35?` مع هبات حتى ${Math.round(s.gs)} كم/س`:'')+`، والرطوبة ${Math.round(s.h)}٪.`);
-  const hz=[['احتمال عواصف رعدية',s.storm],['احتمال أمطار',s.rain],['احتمال ضباب',s.fog],['مؤشر الغبار',s.dust]].filter(x=>x[1]>=30).sort((a,b)=>b[1]-a[1]);
-  if(hz.length)parts.push(`انتبه: ${hz[0][0]} ${Math.round(hz[0][1])}٪.`);}
+  parts.push(`الرياح ${dirName(s.d)} ${Math.round(s.w)} كم/س`+(s.gs>=35&&s.gs>=s.w+5?` مع هبات حتى ${Math.round(s.gs)} كم/س`:'')+`، والرطوبة ${Math.round(s.h)}٪.`);
+  const ob=k===0&&s.c.obs&&s.c.obs.vis!=null?s.c.obs:null;
+  const hz=[['احتمال عواصف رعدية',s.storm],['احتمال أمطار',s.rain],['احتمال ضباب',s.fog],['مؤشر الغبار',ob?0:s.dust]].filter(x=>x[1]>=30).sort((a,b)=>b[1]-a[1]);
+  if(ob&&ob.dust)parts.push(`يرصد ${ob.name} غباراً والرؤية ${ob.vis>=10?'10 كم أو أكثر':ob.vis+' كم'}.`);
+  else if(hz.length)parts.push(`انتبه: ${hz[0][0]} ${Math.round(hz[0][1])}٪.`);}
  else{parts.push(`${when} in ${s.c.name}: ${c[1].toLowerCase()} and ${tempWord(s.f)}, ${Math.round(s.t)}° feeling like ${Math.round(s.f)}°.`);
-  const dn=dirName(s.d);parts.push(`${dn[0].toUpperCase()+dn.slice(1)} wind ${Math.round(s.w)} km/h`+(s.gs>=35?`, gusting ${Math.round(s.gs)} km/h`:'')+`; humidity ${Math.round(s.h)}%.`);
-  const hz=[['thunderstorm chance',s.storm],['rain chance',s.rain],['fog chance',s.fog],['dust index',s.dust]].filter(x=>x[1]>=30).sort((a,b)=>b[1]-a[1]);
-  if(hz.length)parts.push(`Watch: ${hz[0][0]} ${Math.round(hz[0][1])}%.`);}
+  const dn=dirName(s.d);parts.push(`${dn[0].toUpperCase()+dn.slice(1)} wind ${Math.round(s.w)} km/h`+(s.gs>=35&&s.gs>=s.w+5?`, gusting ${Math.round(s.gs)} km/h`:'')+`; humidity ${Math.round(s.h)}%.`);
+  const ob=k===0&&s.c.obs&&s.c.obs.vis!=null?s.c.obs:null;
+  const hz=[['thunderstorm chance',s.storm],['rain chance',s.rain],['fog chance',s.fog],['dust index',ob?0:s.dust]].filter(x=>x[1]>=30).sort((a,b)=>b[1]-a[1]);
+  if(ob&&ob.dust)parts.push(`${ob.name} reports dust, visibility ${ob.vis>=10?'10 km or more':ob.vis+' km'}.`);
+  else if(hz.length)parts.push(`Watch: ${hz[0][0]} ${Math.round(hz[0][1])}%.`);}
  return parts.join(' ')+(k===0&&HEAD?' <b>'+(AR?'وعلى مستوى الدولة: ':'Nationwide: ')+'</b>'+HEAD:'');}
 function moonPhase(iso){const d=new Date(iso+'+04:00');const syn=29.530588853;const ref=Date.UTC(2000,0,6,18,14);const age=(((d-ref)/864e5)%syn+syn)%syn;
  return {age,f:(1-Math.cos(2*Math.PI*age/syn))/2,waxing:age<syn/2};}
@@ -295,7 +301,7 @@ function render(anim){const s=S();ensureParticles(s);const c=cond(s);
  animTemp(Math.round(s.t));skyClock(s);insL=insights(s);insI=0;clearInterval(insT);showIns();insT=setInterval(showIns,4800);
  const cd=document.getElementById('cdot');if(cd){const c0=P.cities[ci];const vals=c0.t.map(v=>v??0);const mn=Math.min(...vals),mx=Math.max(...vals)+.01;
   cd.setAttribute('cx',52+k*64+29);cd.setAttribute('cy',32-(vals[k]-mn)/(mx-mn)*24);}
- document.getElementById('meta').innerHTML=`<div class='city'>${s.c.name}</div><div class='st'>📍 ${s.c.station}${LMK[s.c.key]?' · 🏛️ '+(AR?LMK[s.c.key].ar:LMK[s.c.key].en):''}${PH[s.c.key]&&PH[s.c.key].credit?` · <a href='${PH[s.c.key].page||'#'}' target='_blank' rel='noopener' style='color:inherit'>📷 ${PH[s.c.key].credit}</a>`:''}</div>
+ document.getElementById('meta').innerHTML=`<div class='city'>${s.c.name}</div><div class='st'>📍 ${s.c.station}${k===0&&s.c.obs?` · 🛰️ ${AR?'رصد':'observed at'} ${s.c.obs.name} ${s.c.obs.time}`:''}${LMK[s.c.key]?' · 🏛️ '+(AR?LMK[s.c.key].ar:LMK[s.c.key].en):''}${PH[s.c.key]&&PH[s.c.key].credit?` · <a href='${PH[s.c.key].page||'#'}' target='_blank' rel='noopener' style='color:inherit'>📷 ${PH[s.c.key].credit}</a>`:''}</div>
   <div class='cond'>${c[0]} ${c[1]}</div><div class='row'><span>🌡️ ${T.feels} ${Math.round(s.f)}°</span>
   <span><svg class='comp' viewBox='0 0 20 20' style='transform:rotate(${(s.d+180)%360}deg)'><path d='M10 1 L15 17 L10 13 L5 17 Z' fill='#fff'/></svg>${Math.round(s.w)} ${T.wind}</span>
   <span>💧 ${Math.round(s.h)}% ${T.hum}</span></div>`;
@@ -305,7 +311,7 @@ function render(anim){const s=S();ensureParticles(s);const c=cond(s);
 function strip(){const st0=document.getElementById('strip');st0.innerHTML=`<div class='lane'>${curve()}<div class='rowh' id='rowh'></div></div>`;const st=document.getElementById('rowh');const b=document.createElement('button');b.className='play';b.textContent='▶';
  b.onclick=()=>{if(playT){clearInterval(playT);playT=null;b.textContent='▶';return;}b.textContent='⏸';playT=setInterval(()=>{k=(k+1)%P.times.length;render(false);
   const on=document.querySelector('.hr.on');if(on)on.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});},1600);};st.appendChild(b);
- const c=P.cities[ci];P.times.forEach((t,i)=>{const s0={storm:c.storm[i]||0,rain:c.rain[i]||0,fog:c.fog[i]||0,dust:c.dust[i]||0,kous:c.kous[i]||0,h:c.h[i]||0,sun:sun(c.lat,c.lon,P.iso[i])};
+ const c=P.cities[ci];P.times.forEach((t,i)=>{const s0={storm:c.storm[i]||0,rain:c.rain[i]||0,fog:c.fog[i]||0,dust:c.dust[i]||0,kous:c.kous[i]||0,h:c.h[i]||0,w:c.w[i]||0,gs:c.g[i]||0,sun:sun(c.lat,c.lon,P.iso[i])};
   const d=document.createElement('div');d.className='hr';d.innerHTML=`<div class='d'>${i===0||P.times[i]==='00:00'?dayWord(i):'&nbsp;'}</div><div class='h'>${i===0?T.now:t.slice(0,2)}</div><div class='i'>${cond(s0)[0]}</div><div class='t'>${Math.round(c.t[i]??0)}°</div>`;
   d.onclick=()=>{k=i;render(true);};st.appendChild(d);});}
 function chips(){const ch=document.getElementById('chips');P.cities.forEach((c,i)=>{const b=document.createElement('button');b.className='chip'+(i===ci?' on':'');b.textContent=c.name;

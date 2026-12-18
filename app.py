@@ -36,6 +36,7 @@ import airport_fog
 import ncm_synop
 import warn_archive
 import forecast_feed
+import obs_archive
 import om_guard
 import chart_touch
 import lab_physics
@@ -1077,6 +1078,20 @@ def fetch_station_cams() -> Dict[str, Dict[str, float]]:
         return {}
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def fetch_metar_now() -> Dict[str, Dict]:
+    """Latest full report per airport (wind, humidity, visibility, weather) for the home card's "now"."""
+    try:
+        out: Dict[str, Dict] = {}
+        for item in obs_archive.fetch(hours=2, timeout=20):
+            rec = obs_archive.parse(item)
+            if rec and (rec["icao"] not in out or rec["obs_utc"] > out[rec["icao"]]["obs_utc"]):
+                out[rec["icao"]] = rec
+        return out
+    except Exception:
+        return {}
+
+
 _CAMS_RUN: Dict[str, Dict[str, float]] = {}
 AGREE_FOG_MIN = 50      # a model "sees" fog at this index (the warning lines are 52-65, see warnings_ai)
 AGREE_WIND_MIN = 40     # km/h; the wind warning line is 45 km/h on the mean of the models
@@ -2033,7 +2048,7 @@ if _PAGE == "control":
                             unsafe_allow_html=True)
 
     # ---------------- living sky (cinematic, data-driven hero) ----------------
-    _cities = dashboard_ai.city_payload(df, _now1, lang, station_label) if not df.empty else {"cities": []}
+    _cities = dashboard_ai.city_payload(df, _now1, lang, station_label, obs=fetch_metar_now()) if not df.empty else {"cities": []}
     head = _brief["headline"] if _brief else ""
     if _cities["cities"]:
         components.html(home_views.living_sky(_cities, lang, _score, head, photos=load_landmark_photos()), height=660)

@@ -318,7 +318,10 @@ window.addEventListener('resize',size);
 // the card's height follows its text (long summaries on phones): keep the canvas and the page frame in step
 function fitFrame(){const w=document.getElementById('wrap');if(!w)return;
  if(Math.abs(cv.clientHeight-H)>1||Math.abs(cv.clientWidth-W)>1)size();
- try{const fe=window.frameElement;if(fe){const want=Math.ceil(w.offsetHeight)+20;if(Math.abs((parseFloat(fe.style.height)||fe.offsetHeight)-want)>1)fe.style.height=want+'px';}}catch(e){}}
+ try{const fe=window.frameElement;if(fe){const want=Math.ceil(w.offsetHeight)+20;if(Math.abs((parseFloat(fe.style.height)||fe.offsetHeight)-want)>1)fe.style.height=want+'px';
+  // Streamlit holds the frame in a box of the original height: grow that box too, or the cards below overlap the card
+  let a=fe.parentElement;for(let i=0;i<3&&a;i++,a=a.parentElement){const box=a.getAttribute('data-testid')==='stElementContainer';
+   if(box||a.style.height||a.getBoundingClientRect().height<want-1){a.style.height=want+'px';a.style.minHeight=want+'px';}if(box)break;}}}catch(e){}}
 if(window.ResizeObserver)new ResizeObserver(()=>requestAnimationFrame(fitFrame)).observe(document.getElementById('wrap'));
 if(P.cities.length){size();chips();strip();render(true);requestAnimationFrame(frame);}
 </script></body></html>"""

@@ -232,8 +232,85 @@ CITIES = [
 ]
 
 
-def city_payload(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None, hours: int = 24) -> Dict:
-    """Hourly series at the forecast point nearest to each showcase city."""
+# ---------------------------------------------------------------------------
+# "Now" from the airport: the hero card's first hour is what is happening, so where an airport report is fresh it
+# replaces the model's wind, humidity and dust for that hour. Fujairah, 18 Dec 2026 14:00: the models had a
+# southerly 12 km/h and CAMS 400-500 µg/m³ (dust index 82, "dust and fresh winds"), the airport reported an
+# easterly 8 kt sea breeze, CAVOK and 66 % humidity.
+# ---------------------------------------------------------------------------
+OBS_AIRPORTS = {   # same eight as learner.AIRPORTS
+    "OMDB": (25.2539, 55.3656, "مطار دبي", "Dubai airport"),
+    "OMAA": (24.433, 54.6511, "مطار زايد", "Zayed airport"),
+    "OMAD": (24.4283, 54.4581, "مطار البطين", "Al Bateen airport"),
+    "OMSJ": (25.3286, 55.5172, "مطار الشارقة", "Sharjah airport"),
+    "OMDW": (24.897, 55.161, "مطار آل مكتوم", "Al Maktoum airport"),
+    "OMRK": (25.6135, 55.9388, "مطار رأس الخيمة", "Ras Al Khaimah airport"),
+    "OMFJ": (25.1122, 56.324, "مطار الفجيرة", "Fujairah airport"),
+    "OMAL": (24.2617, 55.6092, "مطار العين", "Al Ain airport"),
+}
+OBS_MAX_KM = 25.0          # an airport farther than this from the city does not speak for it (Jebel Jais, Liwa)
+OBS_MAX_AGE_MIN = 90       # reports are half-hourly or hourly; older than this is not "now"
+DUST_WX = ("DU", "SA", "DS", "SS", "PO")     # METAR weather that is dust or sand (BLDU/BLSA/DRDU contain DU/SA)
+DUST_CLEAR_MAX = 20        # dust index kept at or below this when the airport sees no dust and 8 km or more
+DUST_SEEN_THICK = 65       # dust reported with visibility under 5 km: shown as dust
+DUST_SEEN_LIGHT = 45       # dust reported, 5 km or more (or haze under 8 km): shown as suspended dust
+
+
+def _km(a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    dy = (a[0] - b[0]) * 111.2
+    dx = (a[1] - b[1]) * 111.2 * math.cos(math.radians((a[0] + b[0]) / 2))
+    return math.hypot(dx, dy)
+
+
+def _rh(t: float, td: float) -> float:
+    """Relative humidity (%) from temperature and dew point (Magnus)."""
+    f = lambda x: math.exp(17.625 * x / (243.04 + x))
+    return max(1.0, min(100.0, 100.0 * f(min(td, t)) / f(t)))
+
+
+def observed_now(rec: Optional[Dict], now: pd.Timestamp) -> Optional[Dict]:
+    """One parsed airport report (obs_archive.parse) -> the values that replace the model's first hour.
+
+    Returns None when the report is missing or too old. Only what the report actually says is returned:
+    a variable wind (VRB) keeps the model's direction, a report without visibility keeps the model's dust."""
+    if not rec or not rec.get("obs_time"):
+        return None
+    try:
+        t_obs = pd.Timestamp(rec["obs_time"]).tz_convert("Asia/Dubai").tz_localize(None)
+    except Exception:
+        return None
+    age = (pd.Timestamp(now) - t_obs).total_seconds() / 60
+    if age > OBS_MAX_AGE_MIN or age < -30:
+        return None
+    out: Dict = {"time": t_obs.strftime("%H:%M")}
+    if isinstance(rec.get("wind_dir_deg"), (int, float)):
+        out["d"] = float(rec["wind_dir_deg"]) % 360
+    if isinstance(rec.get("wind_kt"), (int, float)):
+        out["w"] = round(rec["wind_kt"] * 1.852)
+        out["g"] = round(rec["gust_kt"] * 1.852) if isinstance(rec.get("gust_kt"), (int, float)) else out["w"]
+    t, td = rec.get("temp_c"), rec.get("dew_c")
+    if isinstance(t, (int, float)) and isinstance(td, (int, float)):
+        out["h"] = round(_rh(float(t), float(td)))
+    vis, wx = rec.get("visibility_km"), (rec.get("wx") or "").upper()
+    dust_seen = any(code in wx for code in DUST_WX)
+    if vis is not None:
+        out["vis"] = vis
+        out["dust_seen"] = dust_seen or ("HZ" in wx and vis < 8)
+    if dust_seen:
+        out["dust_set"] = DUST_SEEN_THICK if (vis is not None and vis < 5) else DUST_SEEN_LIGHT
+    elif "HZ" in wx and vis is not None and vis < 8:
+        out["dust_set"] = DUST_SEEN_LIGHT
+    elif vis is not None and vis >= 8:
+        out["dust_cap"] = DUST_CLEAR_MAX
+    return out
+
+
+def city_payload(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None, hours: int = 24,
+                 obs: Optional[Dict[str, Dict]] = None) -> Dict:
+    """Hourly series at the forecast point nearest to each showcase city.
+
+    obs: latest parsed report per airport (ICAO -> obs_archive.parse record). Where one is fresh and the airport is
+    near the city, the first hour ("now") takes the observed wind, humidity and dust instead of the model's."""
     label = label or (lambda s: s)
     w = _window(df, now, hours)
     if w.empty:
@@ -251,10 +328,27 @@ def city_payload(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None, hou
         def a(col, nd=0):
             return [None if pd.isna(v) else round(float(v), nd) for v in part[col]] if col in part else [0] * len(times)
 
-        out.append({"key": key, "name": ar if lang == "ar" else en, "station": label(st), "lat": la, "lon": lo, "scene": scene,
-                    "t": a("Temperature", 1), "f": a("Apparent Temp"), "w": a("Wind"), "g": a("Gust"), "d": a("Wind Dir"),
-                    "h": a("Humidity"), "storm": a("Storm Probability"), "rain": a("Drizzle Prob"),
-                    "fog": a("Fog Probability"), "dust": a("Shamal Index"), "kous": a("AlKous Prob")})
+        city = {"key": key, "name": ar if lang == "ar" else en, "station": label(st), "lat": la, "lon": lo, "scene": scene,
+                "t": a("Temperature", 1), "f": a("Apparent Temp"), "w": a("Wind"), "g": a("Gust"), "d": a("Wind Dir"),
+                "h": a("Humidity"), "storm": a("Storm Probability"), "rain": a("Drizzle Prob"),
+                "fog": a("Fog Probability"), "dust": a("Shamal Index"), "kous": a("AlKous Prob")}
+        if obs and times and pd.Timestamp(times[0]) == pd.Timestamp(now).floor("h"):
+            near = [(c_, _km((la, lo), OBS_AIRPORTS[c_][:2])) for c_ in obs if c_ in OBS_AIRPORTS]
+            near = [x for x in near if x[1] <= OBS_MAX_KM]
+            if near:
+                code = min(near, key=lambda x: x[1])[0]
+                o = observed_now(obs.get(code), now)
+                if o:
+                    for k_ in ("d", "w", "g", "h"):
+                        if k_ in o:
+                            city[k_][0] = o[k_]
+                    if "dust_set" in o:
+                        city["dust"][0] = o["dust_set"]
+                    elif "dust_cap" in o and city["dust"][0] is not None:
+                        city["dust"][0] = min(city["dust"][0], o["dust_cap"])
+                    city["obs"] = {"code": code, "time": o["time"], "vis": o.get("vis"), "dust": o.get("dust_seen"),
+                                   "name": OBS_AIRPORTS[code][2] if lang == "ar" else OBS_AIRPORTS[code][3]}
+        out.append(city)
     return {"times": [pd.Timestamp(t).strftime("%H:00") for t in times],
             "iso": [pd.Timestamp(t).strftime("%Y-%m-%dT%H:00:00") for t in times],
             "days": [int((pd.Timestamp(t).normalize() - now.normalize()).days) for t in times],

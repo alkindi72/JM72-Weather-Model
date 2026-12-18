@@ -24,10 +24,10 @@ LIVING_SKY = r"""<!doctype html><html><head><meta charset='utf-8'><style>
 __FONT__
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{background:transparent;font-family:'Tajawal',system-ui,sans-serif;overflow:hidden}
-.wrap{position:relative;height:__H__px;border-radius:30px;overflow:hidden;direction:__DIR__;color:#fff;
+.wrap{position:relative;min-height:__H__px;border-radius:30px;overflow:hidden;direction:__DIR__;color:#fff;
  box-shadow:0 30px 70px rgba(2,6,23,.45);isolation:isolate;user-select:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
-.ui{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;padding:22px 26px 18px;
+.ui{position:relative;min-height:__H__px;z-index:2;display:flex;flex-direction:column;padding:22px 26px 18px;
  background:linear-gradient(180deg,rgba(2,6,23,.35) 0%,rgba(2,6,23,0) 30%,rgba(2,6,23,0) 55%,rgba(2,6,23,.55) 100%)}
 .top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .brand{font-weight:900;letter-spacing:3px;font-size:13px;padding:5px 12px;border-radius:99px;background:rgba(255,255,255,.14);
@@ -56,7 +56,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
 .ring .v small{font-size:10.5px;font-weight:700;opacity:.85;margin-top:3px;text-align:center;max-width:80px;line-height:1.2}
 .arc{transition:stroke-dasharray 1.6s cubic-bezier(.2,.8,.2,1)}
 .ai{margin-top:auto;max-width:780px;background:rgba(2,6,23,.38);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(14px);
- border-radius:18px;padding:9px 14px;font-size:14.5px;line-height:1.65;min-height:48px}
+ border-radius:18px;padding:9px 14px;font-size:14.5px;line-height:1.65;min-height:48px;flex-shrink:0}
 .ai b{color:#67e8f9}
 .cur{display:inline-block;width:2px;height:18px;background:#67e8f9;vertical-align:middle;margin-inline-start:3px;animation:bl .8s infinite}
 @keyframes bl{50%{opacity:0}}
@@ -80,7 +80,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
 .curve{height:38px;display:block;margin-bottom:-6px;pointer-events:none}
 .rowh{display:flex;gap:6px}
 .fade{animation:fd .7s ease both}@keyframes fd{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-@media(max-width:760px){.tmp{font-size:92px}.meta .city{font-size:26px}.side{display:none}.wrap{height:__HM__px}}
+@media(max-width:760px){.tmp{font-size:92px}.meta .city{font-size:26px}.side{display:none}.ui{padding:18px 16px 14px}.hero{margin-top:16px}
+ .ai{margin-top:14px}.ins .tx{min-height:2.8em;line-height:1.4}}
 </style></head><body>
 <div class='wrap' id='wrap'><canvas id='cv'></canvas>
 <div class='ui'>
@@ -232,8 +233,10 @@ const dirName=d=>T.dirs[Math.round(((d%360)+360)%360/45)%8];
 function tempWord(t){return t>=38?T.hot:t>=30?T.warm:t>=21?T.mild:t>=15?T.cool:T.cold;}
 function dayWord(i){return [T.today,T.tom,T.day3][P.days[i]]||'';}
 let typer=null;
-function typeAI(txt){const el=document.getElementById('ai');clearInterval(typer);let i=0;el.innerHTML='';
- typer=setInterval(()=>{i+=2;el.innerHTML='🧠 '+txt.slice(0,i)+(i<txt.length?"<span class='cur'></span>":'');if(i>=txt.length)clearInterval(typer);},14);}
+function typeAI(txt){const el=document.getElementById('ai');clearInterval(typer);let i=0;
+ // reserve the full text's height first, so the card grows once and the typing never spills out
+ el.style.minHeight='';el.innerHTML='🧠 '+txt;el.style.minHeight=el.offsetHeight+'px';el.innerHTML='';
+ typer=setInterval(()=>{i+=2;el.innerHTML='🧠 '+txt.slice(0,i)+(i<txt.length?"<span class='cur'></span>":'');if(i>=txt.length){clearInterval(typer);el.style.minHeight='';}},14);}
 function narrative(s){const c=cond(s);const parts=[];const when=k===0?(AR?'الآن':'Right now'):(AR?`${dayWord(k)} الساعة ${P.times[k]}`:`${dayWord(k)} at ${P.times[k]}`);
  if(AR){parts.push(`${when} في ${s.c.name}: ${c[1]} و${tempWord(s.f)}، والحرارة ${Math.round(s.t)}° والإحساس ${Math.round(s.f)}°.`);
   parts.push(`الرياح ${dirName(s.d)} ${Math.round(s.w)} كم/س`+(s.gs>=35?` مع هبات حتى ${Math.round(s.gs)} كم/س`:'')+`، والرطوبة ${Math.round(s.h)}٪.`);
@@ -312,6 +315,11 @@ setInterval(tick,1000);tick();
 setTimeout(()=>{document.getElementById('arc').setAttribute('stroke-dasharray',SCORE+' 100');let s0=null;(function f(ts){if(!s0)s0=ts;const p=Math.min(1,(ts-s0)/1600);
  document.getElementById('scv').textContent=Math.round(SCORE*(1-Math.pow(1-p,3)));if(p<1)requestAnimationFrame(f);})(performance.now());},300);
 window.addEventListener('resize',size);
+// the card's height follows its text (long summaries on phones): keep the canvas and the page frame in step
+function fitFrame(){const w=document.getElementById('wrap');if(!w)return;
+ if(Math.abs(cv.clientHeight-H)>1||Math.abs(cv.clientWidth-W)>1)size();
+ try{const fe=window.frameElement;if(fe){const want=Math.ceil(w.offsetHeight)+20;if(Math.abs((parseFloat(fe.style.height)||fe.offsetHeight)-want)>1)fe.style.height=want+'px';}}catch(e){}}
+if(window.ResizeObserver)new ResizeObserver(()=>requestAnimationFrame(fitFrame)).observe(document.getElementById('wrap'));
 if(P.cities.length){size();chips();strip();render(true);requestAnimationFrame(frame);}
 </script></body></html>"""
 
@@ -322,7 +330,7 @@ def living_sky(payload: Dict, lang: str, score: int, headline: str, height: int 
     ar = lang == "ar"
     tpl = LIVING_SKY.replace("__LANDMARKS__", LANDMARK_JS)
     return _fill(tpl, {"__PHOTOS__": json.dumps(photos or {}),
-        "__FONT__": _FONT, "__H__": str(height), "__HM__": str(height + 80), "__DIR__": "rtl" if ar else "ltr",
+        "__FONT__": _FONT, "__H__": str(height), "__DIR__": "rtl" if ar else "ltr",
         "__SCL__": "مؤشر ملاءمة الطقس" if ar else "Weather friendliness",
         "__DATA__": json.dumps(payload, ensure_ascii=False), "__AR__": "true" if ar else "false",
         "__SCORE__": str(int(score)), "__HEAD__": json.dumps(headline or "", ensure_ascii=False),

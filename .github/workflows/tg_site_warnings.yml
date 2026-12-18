@@ -1,0 +1,77 @@
+name: 71WM Site warnings to Telegram
+
+# Posts the warnings the site itself publishes (feed/warnings.json on the warnings-archive branch) to a Telegram
+# channel, so a post always matches the site: same number, level, areas, start, end and measured values.
+# Runs right after each feed build, which follows the hourly visit started by the external pinger, so it does
+# not depend on GitHub's own schedule. See tg_site_warnings.py and TELEGRAM.md.
+#
+# Stays in trial mode (shows the posts in the run Summary, posts nothing) until the repository variable
+# TG_SITE_LIVE is set to true. The WhatsApp senders keep their own switches.
+on:
+  workflow_run:
+    workflows: ['71wm Warnings feed (RSS / JSON)']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Trial: show the posts without posting'
+        type: boolean
+        default: true
+
+concurrency:
+  group: telegram-site-warnings
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DRY: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run && 'true' || 'false') || (vars.TG_SITE_LIVE == 'true' && 'false' || 'true') }}
+    steps:
+      - name: Checkout the sender
+        uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: |
+            tg_site_warnings.py
+            wa_site_warnings.py
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout the warnings feed
+        uses: actions/checkout@v4
+        with:
+          ref: warnings-archive
+          path: archive
+          sparse-checkout: feed
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # What the channel was already sent (so nothing is ever repeated). Trial and live keep separate memories.
+      - name: Restore sent memory
+        uses: actions/cache/restore@v4
+        with:
+          path: tg_site_state.json
+          key: tg-site-${{ env.DRY == 'true' && 'trial' || 'live' }}-${{ github.run_id }}
+          restore-keys: tg-site-${{ env.DRY == 'true' && 'trial' || 'live' }}-
+
+      - name: Post new site warnings
+        env:
+          ALERT_DRY_RUN: ${{ env.DRY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+        run: python src/tg_site_warnings.py --feed archive/feed/warnings.json --state tg_site_state.json
+
+      - name: Save sent memory
+        if: always() && hashFiles('tg_site_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: tg_site_state.json
+          key: tg-site-${{ env.DRY == 'true' && 'trial' || 'live' }}-${{ github.run_id }}

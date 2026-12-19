@@ -22,6 +22,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
+import terrain_flow
+
 # ---------------------------------------------------------------------------
 # Geography (approximate, for distances and sides; not legal boundaries)
 # ---------------------------------------------------------------------------
@@ -156,6 +158,21 @@ class DEM:
         return float(g[yi, xi] * (1 - fx) * (1 - fy) + g[yi, xi + 1] * fx * (1 - fy)
                      + g[yi + 1, xi] * (1 - fx) * fy + g[yi + 1, xi + 1] * fx * fy)
 
+    def many(self, lons, lats) -> np.ndarray:
+        """Heights (m) for arrays of points, same bilinear sampling as __call__."""
+        lons, lats = np.asarray(lons, float), np.asarray(lats, float)
+        n = 2 ** self.z
+        r = np.radians(lats)
+        px = ((lons + 180) / 360 * n - self.x0) * 256
+        py = ((1 - np.log(np.tan(r) + 1 / np.cos(r)) / math.pi) / 2 * n - self.y0) * 256
+        h, w = self.g.shape
+        xi = np.clip(px, 0, w - 2).astype(int)
+        yi = np.clip(py, 0, h - 2).astype(int)
+        fx, fy = px - xi, py - yi
+        g = self.g
+        return (g[yi, xi] * (1 - fx) * (1 - fy) + g[yi, xi + 1] * fx * (1 - fy)
+                + g[yi + 1, xi] * (1 - fx) * fy + g[yi + 1, xi + 1] * fx * fy)
+
 
 def fetch_dem(get: Callable, box=(51.3, 22.4, 56.7, 26.4), z: int = DEM_Z, timeout: int = 20) -> Optional[DEM]:
     """Download and decode the tiles covering `box` (lon0, lat0, lon1, lat1). Returns None on failure."""
@@ -206,6 +223,8 @@ def fingerprint(name: str, lat: float, lon: float, kind: str, elev_hint: Optiona
         aspect = 90.0 if side == "east" else 270.0
         tpi = 120.0 if e > 1200 else (-25.0 if (kind == "Inland" and d_hajar < 60) else 0.0)
         source = "geometry"
+    # ridge along every bearing, for the downslope wind and forced lift in terrain_flow (points near the Hajar only)
+    ridges = terrain_flow.ridge_table(dem.many, lon, lat, e) if dem is not None and (d_hajar < 60 or d_hafeet < 25) else None
     island = kind == "Coast" and d_gulf > 8 and lon < 54.8 and e < 30
     urban = any(_km(lon, lat, cx, cy) <= r for cx, cy, r in CITIES_URBAN)
     if e > 300:
@@ -221,7 +240,7 @@ def fingerprint(name: str, lat: float, lon: float, kind: str, elev_hint: Optiona
     return {"name": name, "lat": lat, "lon": lon, "kind": kind, "elev": round(e), "slope": round(slope, 1),
             "aspect": round(aspect), "tpi": round(tpi), "d_gulf": round(d_gulf, 1), "d_oman": round(d_oman, 1),
             "d_hajar": round(d_hajar, 1), "d_hafeet": round(d_hafeet, 1), "side": side, "crest": crest,
-            "island": island, "surface": surface, "source": source}
+            "island": island, "surface": surface, "source": source, "ridges": ridges}
 
 
 def build_profiles(stations: Dict[str, Dict], elev_hints: Dict[str, float], dem: Optional[DEM] = None) -> Dict[str, Dict]:
@@ -272,6 +291,12 @@ def convection(fp: Dict, v: Dict, hour: int) -> Tuple[float, List[str]]:
         if oro > trig:
             trig = oro
             why.append("orographic")
+    # 1b) forced lift computed from the flow and the real ridge (terrain_flow): the wind's own energy lifts the air
+    #     past its condensation level and, when U^2/2 exceeds the CIN, through the cap
+    forced = (v.get("lift") or {}).get("trigger", 0.0)
+    if forced > trig:
+        trig = forced
+        why.append("forced_lift")
     # 2) sea-breeze convergence inland (Al Ain, Sweihan, Al Dhaid belt), weak-moderate easterly synoptic flow
     if 15 <= fp["d_gulf"] <= 145 and not fp["island"]:       # the sea breeze reaches ~130 km inland by late afternoon
         easterly = 50 <= v["wd850"] <= 200 and v["ws850"] < 28
@@ -318,6 +343,12 @@ def kous(fp: Dict, v: Dict, hour: int) -> Tuple[float, float, List[str]]:
     near = _c(1 - fp["d_oman"] / 70) if fp["side"] == "east" else _c(1 - fp["d_hajar"] / 25) * .6
     k = 100 * moist * lift * cap * near
     k = max(k, k * 0.6 + 0.5 * v["cloud_low"] * moist)
+    lift = v.get("lift") or {}
+    if lift.get("cloud", 0) > 0:                       # cloud depth from the forced lift on the real ridge
+        forced = lift["cloud"] * (0.6 + 0.4 * moist)
+        if forced > k:
+            k = forced
+            why.append("forced_lift")
     if fp["elev"] > 500:
         k *= 1.15
     if k > 20:
@@ -420,7 +451,10 @@ def shamal(fp: Dict, v: Dict, hour: int) -> Tuple[float, List[str]]:
     exp = 1.0
     if nw:
         why.append("nw_flow")
-        if fp["side"] == "east" and fp["d_hajar"] < 30:
+        if v.get("downslope"):
+            exp *= 0.8                                   # the flow comes down the lee: not sheltered (rocky wadis,
+            why.append("downslope")                      # less loose sand than the dunes)
+        elif fp["side"] == "east" and fp["d_hajar"] < 30:
             exp *= 0.3
             why.append("sheltered")
         elif fp["d_gulf"] < 160:
@@ -487,6 +521,8 @@ REASONS = {
     "southerly": ("رياح جنوبية نشطة في الداخل", "fresh southerlies inland"),
     "sheltered": ("محمي بجبال الحجر", "sheltered by the Hajar"),
     "wet_soil": ("تربة رطبة تقلل إثارة الغبار", "moist soil limits dust"),
+    "forced_lift": ("رفع قسري للهواء على سفوح الحجر يوصله لمستوى التكاثف", "air forced up the Hajar slopes past its condensation level"),
+    "downslope": ("رياح هابطة من جبال الحجر تشتد على السفح والساحل", "downslope wind off the Hajar, stronger on the lee slope and coast"),
     "advected": ("غبار محمول من خارج الدولة وفق نموذج CAMS", "dust carried in from outside the UAE (CAMS)"),
 }
 
@@ -561,15 +597,23 @@ def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: 
         "ws700": g("windspeed_700hPa", wind * 1.8), "wd700": g("winddirection_700hPa", wind_dir),
         "cloud_low": g("cloudcover_low", 0.0), "cloud_mid": g("cloudcover_mid", 0.0),
         "vis": g("visibility"), "soil": g("soil_moisture_0_to_1cm"), "precip_prob": precip_prob,
+        "t925": g("temperature_925hPa"), "t850": g("temperature_850hPa"), "t700": g("temperature_700hPa"),
     }
     if v["cin"] is None:
         v["cin"] = 0.0
+    # mountain flow (terrain_flow): downslope wind in the lee replaces the models' 10 m wind when stronger, and the
+    # forced lift on the windward side feeds Al-Kous cloud and the thunderstorm trigger
+    flow = terrain_flow.evaluate(fp, v)
+    if flow["lee"].get("active"):
+        v["ws10"], v["gust"], v["downslope"] = flow["lee"]["wind"], flow["lee"]["gust"], True
+    v["lift"] = flow["lift"]
     res = evaluate(fp, v, dt.hour, dt.month)
     out = {"storm": res["storm"], "fog": res["fog"], "kous": res["kous"], "dust": res["shamal"],
            "rain": rain_prob(res["storm"], precip_prob, res["kous_drizzle"], lat, lon), "why": res["why"],
-           "dust_wind": res["shamal"], "fog_pot": res["fog_pot"]}
+           "dust_wind": res["shamal"], "fog_pot": res["fog_pot"],
+           "wind": v["ws10"], "gust": v["gust"], "wind_model": wind, "flow": flow}
     if dust_ext is not None:
-        out["dust"], adv = dust_combined(res["shamal"], dust_ext, wind)
+        out["dust"], adv = dust_combined(res["shamal"], dust_ext, v["ws10"])
         if adv:
             out["why"] = {**out["why"], "shamal": ["advected"] + [k for k in out["why"].get("shamal", []) if k != "advected"]}
     # The physical risk index (0-100) stays the main value: maps, colours and warning thresholds use it.

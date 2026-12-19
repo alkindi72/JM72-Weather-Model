@@ -682,7 +682,8 @@ def fetch_live(stations: Dict[str, Dict], cycle: str) -> Tuple[bool, Any]:
     models = ("ecmwf_ifs", "gfs_seamless", "icon_seamless")
     extra_vars = ("lifted_index,convective_inhibition,boundary_layer_height,total_column_integrated_water_vapour,"
                   "windspeed_925hPa,winddirection_925hPa,windspeed_850hPa,winddirection_850hPa,windspeed_700hPa,"
-                  "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm")
+                  "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm,"
+                  "temperature_925hPa,temperature_700hPa")   # with temperature_850hPa: the stability over the Hajar
     hourly_vars = "temperature_2m,apparent_temperature,relative_humidity_2m,cape,winddirection_10m,windspeed_10m,windgusts_10m,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_500hPa,temperature_850hPa,temperature_500hPa,cloudcover_low,precipitation_probability,visibility,dew_point_2m,precipitation"
     try:
         lats = ",".join(str(s["lat"]) for s in stations.values())
@@ -897,6 +898,8 @@ def compute_probs(hourly, api_times, name, coords, dt):
         cams_ = (_CAMS_RUN.get(name) or {}).get(dt.strftime("%Y-%m-%dT%H:00"))
         precip = g("precipitation", 0.0)
         res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_)
+        # downslope wind off the Hajar (terrain_flow): the physics value replaces the model wind when stronger
+        wind, gust = res.get("wind", wind), res.get("gust", gust)
         storm, fog, alkous, shamal, drizzle, why = res["storm"], res["fog"], res["kous"], res["dust"], res["rain"], res["why"]
         fog_pot = res.get("fog_pot", 0.0)
         real = {k_: res.get(k_ + "_cal") for k_ in ("storm", "fog", "kous", "dust", "rain")}
@@ -4253,8 +4256,8 @@ if _PAGE == "lab" and lab_gate():
              tr("تقارب الحرارة ونقطة الندى، وهدوء الرياح عند السطح وعند 925 هيكتوباسكال، وصفاء السماء، مع أفضلية للأحواض المنخفضة والسبخات والمناطق التي أدخل إليها نسيم البحر رطوبة عصراً، واستبعاد القمم.",
                 "Dew-point spread, calm winds at the surface and at 925 hPa, and clear skies, favouring low basins, sabkhas and areas moistened by the afternoon sea breeze, excluding peaks.")),
             ("🌪️", tr("الشمال والغبار", "Shamal and dust"),
-             tr("رياح شمالية غربية يزيدها نزول تيار 925 هيكتوباسكال إلى السطح نهاراً، مع عتبة إثارة مختلفة لكل سطح (كثبان، حصى، سبخات، مدن)، وحماية المناطق الواقعة خلف الحجر، وتقليل الغبار عند رطوبة التربة.",
-                "Northwesterlies strengthened by the 925 hPa jet mixing down by day, with a different lifting threshold per surface (dunes, gravel, sabkha, urban), shelter behind the Hajar, and less dust on moist soil.")),
+             tr("رياح شمالية غربية يزيدها نزول تيار 925 هيكتوباسكال إلى السطح نهاراً، مع عتبة إثارة مختلفة لكل سطح (كثبان، حصى، سبخات، مدن)، وحماية المناطق الواقعة خلف الحجر إلا إذا نزلت الرياح على السفح الشرقي، وتقليل الغبار عند رطوبة التربة.",
+                "Northwesterlies strengthened by the 925 hPa jet mixing down by day, with a different lifting threshold per surface (dunes, gravel, sabkha, urban), shelter behind the Hajar unless the wind comes down its eastern slopes, and less dust on moist soil.")),
         ]
         st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px'>" + "".join(
             f"<div class='ai-card'><b>{ic} {t}</b><div style='margin-top:6px;line-height:1.8'>{b}</div></div>" for ic, t, b in mech) + "</div>",

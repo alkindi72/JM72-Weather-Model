@@ -749,31 +749,6 @@ def ncm_station_reports() -> List[Dict]:
     return ncm_synop.fetch(requests.get, datetime.now(timezone.utc))
 
 
-TS_PATTERN = re.compile(r"(?:^|\s)(?:[+-]|VC)?(?:TS[A-Z]*|\S*CB\b|\S*TCU\b)")
-
-
-@st.cache_data(ttl=600, show_spinner=False)
-def has_observed_storm() -> bool:
-    """True only if a current METAR reports thunderstorms or CB."""
-    try:
-        r = requests.get(
-            "https://aviationweather.gov/api/data/metar",
-            params={"ids": "OMAA,OMDB,OMAL,OMFJ,OMSJ,OMRK,OMDW", "format": "json"},
-            timeout=15,
-        )
-        if r.status_code != 200:
-            return False
-        for item in r.json():
-            raw = (item.get("rawOb") or "").upper()
-            # Skip the station/time header and match whole weather/cloud groups only
-            body = " " + " ".join(raw.split()[2:])
-            if TS_PATTERN.search(body):
-                return True
-    except Exception:
-        pass
-    return False
-
-
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def fetch_oni() -> Tuple[bool, Any]:
     try:
@@ -1363,33 +1338,24 @@ if not df.empty:
         df.loc[mask, "Storm Probability"] = (df.loc[mask, "Storm Probability"] * factor).clip(0, 100).round()
 # Advanced AI monitoring layer
 def smart_monitor(df: pd.DataFrame) -> pd.DataFrame:
-    """Compare models with live observations and adjust probabilities intelligently."""
+    """Today's thunderstorms and rain, scaled down where fewer than two models agree on any hazard.
+
+    Forecast only: airport reports no longer raise or lower these chances (warnings come from the forecast; the
+    reports only score it afterwards, in calibrate.py)."""
     if df.empty or "Storm Probability" not in df.columns:
         return df
     today = uae_now.strftime("%a %d")
     today_mask = df["DateOnly"] == today
     if not today_mask.any():
         return df
-
-    obs_storm = has_observed_storm()
     agreement = df.loc[today_mask, "Agreement"].max() if "Agreement" in df.columns else 1
-
-    # Storm adjustment
-    if obs_storm:
-        df.loc[today_mask, "Storm Probability"] = (df.loc[today_mask, "Storm Probability"] * 1.18).clip(0, 100).round()
-    elif agreement < 2:
+    if agreement < 2:
         df.loc[today_mask, "Storm Probability"] = (df.loc[today_mask, "Storm Probability"] * 0.68).clip(0, 100).round()
-
-    # Rain follows storm confirmation
-    if obs_storm:
-        df.loc[today_mask, "Drizzle Prob"] = (df.loc[today_mask, "Drizzle Prob"] * 1.12).clip(0, 100).round()
-    elif agreement < 2:
         df.loc[today_mask, "Drizzle Prob"] = (df.loc[today_mask, "Drizzle Prob"] * 0.75).clip(0, 100).round()
-    # Stronger decay on northern sectors when no observation
+    # stronger decay of rain on the northern sectors (as before on every day without an observed storm)
     north_mask = today_mask & df["Sector"].isin(["الشمال", "رأس الخيمة", "الشارقة وعجمان وأم القيوين"])
-    if not obs_storm and north_mask.any():
+    if north_mask.any():
         df.loc[north_mask, "Drizzle Prob"] = (df.loc[north_mask, "Drizzle Prob"] * 0.55).clip(0, 100).round()
-
     return df
 
 df = smart_monitor(df)
@@ -1608,7 +1574,7 @@ if not df.empty:
         _wdf = df.assign(TS=pd.to_datetime(df["Time"].map(_ts_w))).dropna(subset=["TS"])
         # warnings come from the forecast only (fog: fog_physics.py), never from an airport report; only those whose
         # chance is above warnings_ai.WARN_MIN_CHANCE are issued
-        warn_cards = warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, lang, observed_storm=has_observed_storm(),
+        warn_cards = warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, lang,
                                                vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn_w)
     except Exception as _exc:
         warn_cards, _withdrawn_w = [], []
@@ -1632,7 +1598,7 @@ def warn_register(sig: str, now_iso: str) -> Dict[str, Any]:
 
 try:   # the register is kept in Arabic whatever the visitor's language; numbers match through language-free keys
     _withdrawn: List[Dict[str, Any]] = _withdrawn_w if lang == "ar" else []
-    _cards_ar = warn_cards if lang == "ar" else ((warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar", observed_storm=has_observed_storm(),
+    _cards_ar = warn_cards if lang == "ar" else ((warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar",
                                             vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn)
                   + warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
                  if not df.empty else warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))

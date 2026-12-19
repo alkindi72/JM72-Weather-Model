@@ -172,8 +172,28 @@ def _rain_rate_words(mm_h: float, lang: str) -> str:
     return "خفيفة" if lang == "ar" else "light"
 
 
+# Before late morning the sun has not yet heated the ground enough to lift air through the cap, so a thunderstorm
+# hour before STORM_HEATING_FROM_H counts only when the forecast physics finds a lift that does not need the heating:
+# a trough or low (terrain_ai reason "synoptic") or air forced up the Hajar by the wind ("forced_lift", terrain_flow).
+STORM_HEATING_FROM_H = 11
+STORM_FORCED = ("synoptic", "forced_lift")
+
+
+def _storm_start(part: pd.DataFrame, start: pd.Timestamp, last: pd.Timestamp) -> Optional[pd.Timestamp]:
+    """First hour of the storm window that the physics supports (see STORM_HEATING_FROM_H); None when none is."""
+    hours = sorted(part.loc[(part["TS"] >= start) & (part["TS"] <= last), "TS"].unique())
+    for t in hours:
+        t = pd.Timestamp(t)
+        if t.hour >= STORM_HEATING_FROM_H:
+            return t
+        why = part.loc[part["TS"] == t, "Why Storm"] if "Why Storm" in part else pd.Series(dtype=object)
+        if any(k in str(x or "").split(",") for x in why for k in STORM_FORCED):
+            return t
+    return None
+
+
 def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en: Dict[str, str], now: pd.Timestamp,
-                  lang: str, observed_storm: bool = False, vis_from_dust=None, min_chance: Optional[float] = None,
+                  lang: str, vis_from_dust=None, min_chance: Optional[float] = None,
                   withdrawn: Optional[List[Dict]] = None) -> List[Dict]:
     """df needs TS (hourly timestamps), Station, Sector and the hazard columns.
 
@@ -213,8 +233,10 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
             if not win:
                 continue
             start, last = win
-            if kind == "storm" and start.hour < 11 and not observed_storm:
-                continue                      # convection rarely starts before late morning
+            if kind == "storm":
+                start = _storm_start(part, start, last)
+                if start is None:
+                    continue
             w = part[(part["TS"] >= start) & (part["TS"] <= last)]
             s_peak = float(series.loc[start:last].max())
             ch = chance_of(kind, w, s_peak)

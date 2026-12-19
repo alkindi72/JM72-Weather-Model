@@ -27,11 +27,11 @@ DIR_EN = ["northerly", "north-easterly", "easterly", "south-easterly", "southerl
 WARN_MIN_CHANCE = float(os.getenv("WARN_MIN_CHANCE", "40"))
 # The line for one warning type only. The values written here are the defaults; an environment variable on the
 # server (e.g. WARN_MIN_CHANCE_FOG=25) replaces one. A type not listed and not set uses WARN_MIN_CHANCE.
-# Fog is 20 on the calibrated chance (once calibration.json is trained on the fog physics of fog_physics.py; until
-# then the physical index itself counts, and the HAZARDS line of 70 decides). Below WARN_FULL_LEVEL_CHANCE such a
-# warning stays yellow.
+# Fog is 10 on the calibrated chance: fog is rare (about 0.6 % of 6-hour windows at the airports) and its calibrated
+# chance tops out near 25 %. On the four-year record (fog index 4) the 10 % line caught 39 % of fog windows with 85 %
+# false alarms, the best balance; 20 % caught 10 %. Below WARN_FULL_LEVEL_CHANCE such a warning stays yellow.
 # Dust still uses 40, so dust warnings come from the airport observations (README, "Warning lines per hazard").
-_WARN_MIN_CHANCE_DEFAULTS: Dict[str, float] = {"fog": 20.0}
+_WARN_MIN_CHANCE_DEFAULTS: Dict[str, float] = {"fog": 10.0}
 WARN_MIN_CHANCE_BY_KIND: Dict[str, float] = dict(_WARN_MIN_CHANCE_DEFAULTS)
 WARN_MIN_CHANCE_BY_KIND.update({
     k: float(os.environ[f"WARN_MIN_CHANCE_{k.upper()}"]) for k in ("fog", "storm", "rain", "dust")
@@ -65,8 +65,8 @@ HAZARDS = {
 }
 # observation-calibrated chance (0-100) of each hazard, from calibration.json through terrain_ai.forecast_point
 REAL_COL = {"fog": "Fog Real", "storm": "Storm Real", "rain": "Rain Real", "dust": "Dust Real"}
-# Fog warnings come from the forecast only: the fog physics of fog_physics.py (sea moisture, cooling to saturation,
-# wind, stability and the local terrain) through terrain_ai. Airport reports never issue or withdraw one; they only
+# Fog warnings come from the forecast only: the fog physics of fog_physics.py (cooling to saturation, surface
+# inversion, wind, stability and the local terrain) through terrain_ai. Airport reports never issue or withdraw one; they only
 # score the method afterwards (calibrate.py). The level follows the expected visibility ("Fog Vis"): red below
 # 200 m, orange below 500 m, yellow otherwise, and no higher than the index allows (FOG_LEVEL_INDEX).
 FOG_LEVEL_INDEX = {3: 85, 2: 75}
@@ -282,14 +282,14 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                 details.append((f"الرياح: خفيفة، حتى {wmax} كم/س" if ar else f"Wind: light, up to {wmax} km/h")
                                if wmax >= 3 else ("الرياح: ساكنة إلى خفيفة جداً" if ar else "Wind: calm to very light"))
             why = [k_ for x_ in (w["Why Fog"] if "Why Fog" in w else []) for k_ in str(x_ or "").split(",") if k_]
-            order = [k_ for k_ in ("sea_moisture", "saturated", "basin", "sabkha", "model_visibility") if k_ in why]
+            order = [k_ for k_ in ("saturated", "inversion", "basin", "sabkha", "model_visibility") if k_ in why]
             if order:
                 import terrain_ai as _ta          # lazy: keeps this module importable on its own
                 details.append(("الأسباب: " if ar else "Why: ") + _ta.explain(order, lang))
-            details.append("مصدر التحذير: توقع النماذج العددية مع الحساب الفيزيائي للضباب (رطوبة البحر والتبريد الليلي "
+            details.append("مصدر التحذير: توقع النماذج العددية مع الحساب الفيزيائي للضباب (التبريد الليلي والانقلاب الحراري "
                            "والرياح واستقرار الجو وطبيعة المنطقة)" if ar
-                           else "Source: numerical model forecast with the physical fog calculation (sea moisture, "
-                                "night cooling, wind, stability and terrain)")
+                           else "Source: numerical model forecast with the physical fog calculation (night cooling, "
+                                "inversion, wind, stability and terrain)")
         elif kind == "storm":
             level = 3 if peak >= 90 else (2 if peak >= 84 else 1)
             mm = float(w["Rain mm"].max()) if "Rain mm" in w and w["Rain mm"].notna().any() else None

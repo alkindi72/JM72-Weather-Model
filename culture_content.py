@@ -358,11 +358,11 @@ RICH = {
     "SHAMAL": (
         "رياح شمالية غربية تهب على الخليج العربي نتيجة الفرق بين المرتفع الجوي فوق شمال الجزيرة والمنخفض فوق إيران وباكستان.",
         "صيفاً يستمر أياماً ويثير الغبار على الظفرة والساحل الغربي، وشتاءً يعقب المنخفضات مصحوباً ببرودة وموج عالٍ.",
-        "تابع تحذيرات البحر عند اشتداد الشمال، فالموج قد يتجاوز مترين في عرض الخليج العربي.",
+        "تابع تحذيرات البحر عند اشتداد الشمال، فالموج قد يتجاوز 6 أقدام في عرض الخليج العربي.",
         "يعرف البحارة شمال الصيف الطويل بـ«شمال الأربعين» لأنه قد يستمر أسابيع في يونيو.",
         "A northwesterly over the Arabian Gulf driven by high pressure over northern Arabia and low pressure over Iran and Pakistan.",
         "In summer it lasts days and raises dust over Al Dhafra and the west coast; in winter it follows lows with cooler air and high waves.",
-        "Follow marine warnings when the shamal strengthens: waves can top 2 m offshore.",
+        "Follow marine warnings when the shamal strengthens: waves can top 6 ft offshore.",
         "Sailors call the long early-summer shamal the 'forty-day shamal' because it can last weeks in June."),
     "KOUS": (
         "رياح جنوبية شرقية رطبة تهب من بحر عُمان، وعندما يرفعها جبل الحجر تتكون سحب منخفضة ورذاذ.",

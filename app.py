@@ -1843,7 +1843,7 @@ def fetch_wave_points() -> pd.DataFrame:
     for (name, (lat, lon)), row in zip(points.items(), rows):
         heights = (row.get("hourly") or {}).get("wave_height") or []
         peak = max((safe_num(h, 0) for h in heights[:24]), default=0)
-        out.append({"Station": name, "Latitude": lat, "Longitude": lon, "Wave": max(peak, 0.2), "الارتفاع": f"{peak:.1f} m · {peak * 3.28084:.0f} ft", "الارتفاع_عربي": f"{peak:.1f} م · {peak * 3.28084:.0f} قدم"})
+        out.append({"Station": name, "Latitude": lat, "Longitude": lon, "Wave": max(peak, 0.2), "الارتفاع": f"{max(1, round(peak * 3.28084))} ft", "الارتفاع_عربي": f"{max(1, round(peak * 3.28084))} قدم"})
     return pd.DataFrame(out)
 
 
@@ -2138,7 +2138,7 @@ if _PAGE == "control":
             amp = 3 + min(wv, 3) * 4
             sea_cards.append(
                 f"<div class='sc' style='animation-delay:{i * .06:.2f}s'><div class='sn'>{_e1(label)}</div>"
-                f"<div class='sv' style='color:{col}'><bdi>{wv:.1f} {tr('م', 'm')}</bdi></div>"
+                f"<div class='sv' style='color:{col}'><bdi>{max(1, round(wv * 3.28084))} {tr('قدم', 'ft')}</bdi></div>"
                 f"<svg viewBox='0 0 200 30' preserveAspectRatio='none'><path d='M0 15 Q25 {15 - amp} 50 15 T100 15 T150 15 T200 15 T250 15 T300 15 V30 H0Z' fill='{col}' opacity='.25' class='wv'/>"
                 f"<path d='M0 18 Q25 {18 - amp * .7} 50 18 T100 18 T150 18 T200 18 T250 18 T300 18 V30 H0Z' fill='{col}' opacity='.45' class='wv w2'/></svg></div>")
         wind_note = ""
@@ -2227,7 +2227,8 @@ def windy_map(frame: pd.DataFrame, field: str, title: str, scale: str, zoom: flo
             fig = go.Figure()
             fig.update_layout(title=title, height=640, mapbox_style="open-street-map", mapbox_center=dict(lat=24.4, lon=54.6), mapbox_zoom=zoom)
             return fig
-        work = sea
+        work = sea.copy()
+        work["Wave"] = work["Wave"] * 3.28084      # shown in feet; the warning thresholds stay in metres
         field = "Wave"
     if field == "Wind":
         work["اتجاه"] = work["Wind Dir"].map(lambda d: names[int((float(d) + 22.5) // 45) % 8])
@@ -2236,14 +2237,14 @@ def windy_map(frame: pd.DataFrame, field: str, title: str, scale: str, zoom: flo
     if field == "Temperature":
         work["الحرارة"] = work["Temperature"].map(lambda v: f"{v:.0f} °C")
     hover = {"Wave": ["الارتفاع"], "Wind": ["الرياح"], "Temperature": ["الحرارة"]}
-    zmin, zmax = (None, None) if field == "Temperature" else ((0, 3) if field == "Wave" else (0, 100))
+    zmin, zmax = (None, None) if field == "Temperature" else ((0, 10) if field == "Wave" else (0, 100))
     fig = px.density_mapbox(
         work, lat="Latitude", lon="Longitude", z=field, radius=70,
         color_continuous_scale=colors.get(scale if field != "Wave" else "Wave", "Hot"),
         range_color=(zmin, zmax), zoom=zoom, center=dict(lat=24.3, lon=54.8),
         mapbox_style="carto-positron", title=title, hover_name="Station",
     )
-    unit = {"Temperature": "°", "Wave": " م", "Wind": ""}.get(field, "%")
+    unit = {"Temperature": "°", "Wave": tr(" قدم", " ft"), "Wind": ""}.get(field, "%")
     fig.add_trace(go.Scattermapbox(
         lat=work["Latitude"], lon=work["Longitude"], mode="markers+text",
         marker=dict(size=11, color="white", opacity=0.85),
@@ -2283,7 +2284,7 @@ FC_LAYERS = [
     ("kous", "سحب الكوس", "Al-Kous", "AlKous Prob", "AlKous Prob", "Purples", (0, 100), "%"),
     ("temp", "الحرارة", "Temperature", "Temperature", "Temperature", "RdYlBu_r", None, "°"),
     ("wind", "الرياح", "Wind", "Wind", "Wind", "Viridis", (0, 60), " km/h"),
-    ("sea", "البحر", "Sea", "Sea", "Sea", "Teal", None, " m"),
+    ("sea", "البحر", "Sea", "Sea", "Sea", "Teal", None, " ft"),
 ]
 
 

@@ -363,8 +363,8 @@ def sea_warnings(points: Dict[str, Dict], now: pd.Timestamp, lang: str, lead_h: 
         state = {3: ("بحر مضطرب جداً", "very rough sea"), 2: ("بحر مضطرب", "rough sea"), 1: ("بحر متوسط الموج إلى مضطرب أحياناً", "moderate to rough sea")}[level]
         ft_lo, ft_hi = int(round(lo * 3.28084)), int(round(hi * 3.28084))
         ft_lo = min(ft_lo, ft_hi - 1) if ft_hi > ft_lo else ft_lo
-        details = [(f"ارتفاع الموج: {ft_lo}–{ft_hi} قدم ({lo:.1f}–{hi:.1f} م)" if ft_hi > ft_lo else f"ارتفاع الموج: نحو {ft_hi} قدم ({hi:.1f} م)") if ar
-                   else (f"Wave height: {ft_lo}–{ft_hi} ft ({lo:.1f}–{hi:.1f} m)" if ft_hi > ft_lo else f"Wave height: about {ft_hi} ft ({hi:.1f} m)")]
+        details = [(f"ارتفاع الموج: {ft_lo}–{ft_hi} قدم" if ft_hi > ft_lo else f"ارتفاع الموج: نحو {ft_hi} قدم") if ar
+                   else (f"Wave height: {ft_lo}–{ft_hi} ft" if ft_hi > ft_lo else f"Wave height: about {ft_hi} ft")]
         per = pd.Series(d.get("period") or [None] * len(t), index=t, dtype=float).loc[start:last].dropna()
         per = per[per >= 1]
         if not per.empty:

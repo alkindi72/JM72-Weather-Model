@@ -11,7 +11,8 @@ warnings-archive branch, written by warn_archive.py) into two static files that 
 Only the published warnings of the register go into the feed (type, number, level, areas, start, end,
 measurable characteristics, status). Nothing from the AI lab or the admin pages is read.
 
-Each item's id is the warning's month, type and serial number plus its update count, so a reader
+Each item's id is the warning's month, type (for marine warnings also the sea: الخليج العربي and بحر عُمان
+are numbered apart) and serial number plus its update count, so a reader
 notifies once when a warning is issued and once more for each real update (level raised, period
 extended, new areas), once if it is cancelled before its end (for example when its chance falls to the
 issue line or below), and never for the hourly "still in force" refresh.
@@ -49,6 +50,28 @@ _BARE_GULF = re.compile(r"الخليج(?!\s*العربي)")
 def _gulf(text: str) -> str:
     """The sea is always «الخليج العربي», never the bare word."""
     return _BARE_GULF.sub("الخليج العربي", text)
+
+
+SEA_AR = {"gulf": "الخليج العربي", "oman": "بحر عُمان"}
+
+
+def _sea(r: Dict) -> Optional[str]:
+    """The sea of a marine warning ("gulf" / "oman"), from its field or, for older records, its point keys."""
+    if r.get("kind") != "sea":
+        return None
+    if r.get("sea") in SEA_AR:
+        return r["sea"]
+    keys = [str(k) for k in r.get("keys") or []]
+    if keys and all(k.startswith("oman") for k in keys):
+        return "oman"
+    return "gulf" if keys else None
+
+
+def _title(r: Dict) -> str:
+    sea = _sea(r)
+    if sea:
+        return f"تحذير اضطراب بحر في {SEA_AR[sea]}"
+    return r.get("title", "تحذير")
 
 
 def _dt(value: str) -> datetime:
@@ -96,7 +119,10 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
         updates = int(r.get("updates", 0))
         areas = [_gulf(a) for a in r.get("areas", [])]
         details = [_gulf(d) for d in r.get("details", [])]
-        name = f"{r.get('title', 'تحذير')} ({r['serial']})"
+        name = f"{_title(r)} ({r['serial']})"
+        sea = _sea(r)
+        # the sea goes into the id of warnings numbered per sea; older records keep the id they were published with
+        series = f"{r['kind']}-{r['sea']}" if r.get("sea") in SEA_AR else r["kind"]
         # a warning cancelled before its end gets its own item, so readers are told once that it was cancelled
         cancelled = status == "cancelled" and bool(r.get("cancelled_at"))
         prefix = "إلغاء: " if cancelled else ("تحديث: " if updates else "")
@@ -132,12 +158,12 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
         except ValueError:
             published = updated if updates else issued
         items.append({
-            "id": f"71wm-{r.get('month', start.strftime('%Y-%m'))}-{r['kind']}-{r['serial']}-u{updates}" + ("-x" if cancelled else ""),
+            "id": f"71wm-{r.get('month', start.strftime('%Y-%m'))}-{series}-{r['serial']}-u{updates}" + ("-x" if cancelled else ""),
             "title": title,
             "text": "\n".join(lines),
             "published": published,
             "url": site_url.rstrip("/") + "/?p=control",
-            "data": {"kind": r["kind"], "serial": r["serial"], "month": r.get("month"), "level": level,
+            "data": {"kind": r["kind"], "sea": sea, "title": _title(r), "serial": r["serial"], "month": r.get("month"), "level": level,
                      "level_name": LEVEL_AR.get(level), "areas": areas, "start": start.isoformat(),
                      "end": end.isoformat(), "issued": issued.isoformat(), "status": status,
                      "updates": updates, "details": details,

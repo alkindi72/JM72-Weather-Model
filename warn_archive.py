@@ -2,6 +2,7 @@
 Monthly warning register for 71wm.
 
 Every warning gets a serial number per type that restarts each month: تحذير ضباب (1), (2), ...
+Marine warnings are numbered separately for each sea: الخليج العربي and بحر عُمان each keep their own sequence.
 A warning keeps its number while it is updated (level raised, period extended, new areas); a new
 episode of the same type takes the next number. The register for each month is one JSON file kept in
 the repository on a separate branch (warnings-archive), so it survives server restarts and redeploys
@@ -28,6 +29,9 @@ KIND_AR = {"fog": "تحذير ضباب", "storm": "تحذير عواصف رعد�
            "wind": "تحذير رياح نشطة", "sea": "تحذير اضطراب بحر", "now": "تنبيه حدوث"}
 KIND_EN = {"fog": "Fog warning", "storm": "Thunderstorm warning", "rain": "Rain warning", "dust": "Dust warning",
            "wind": "Strong wind warning", "sea": "Marine warning", "now": "Occurrence alert"}
+# marine warnings: one numbering series per sea (keys of warnings_ai.SEA_POINTS start with the sea's name)
+SEA_AR = {"gulf": "الخليج العربي", "oman": "بحر عُمان"}
+SEA_EN = {"gulf": "Arabian Gulf", "oman": "Sea of Oman"}
 STATUS_AR = {"active": "ساري", "ended": "انتهى", "cancelled": "انتهى مبكراً"}
 STATUS_EN = {"active": "In force", "ended": "Ended", "cancelled": "Ended early"}
 LEVEL_AR = {1: "أصفر", 2: "برتقالي", 3: "أحمر"}
@@ -260,8 +264,46 @@ def _ts(x) -> pd.Timestamp:
     return pd.Timestamp(x)
 
 
+def sea_of(w: Dict) -> Optional[str]:
+    """"gulf" or "oman" for a marine warning (from its stored field, else its point keys), None otherwise.
+    Records made before the seas were numbered apart carry no field: their keys tell the sea."""
+    if w.get("kind") != "sea":
+        return None
+    if w.get("sea") in SEA_AR:
+        return w["sea"]
+    keys = list(w.get("keys") or [])
+    if keys and all(str(k).startswith("oman") for k in keys):
+        return "oman"
+    return "gulf" if keys else None
+
+
+def series(w: Dict) -> str:
+    """The numbering series: the warning type, and for marine warnings the sea as well (sea_gulf, sea_oman)."""
+    sea = sea_of(w)
+    return f"sea_{sea}" if sea else w["kind"]
+
+
+def title_ar(w: Dict) -> str:
+    sea = sea_of(w)
+    return f"{KIND_AR['sea']} في {SEA_AR[sea]}" if sea else KIND_AR.get(w["kind"], w["kind"])
+
+
+def title_en(w: Dict) -> str:
+    sea = sea_of(w)
+    return f"{KIND_EN['sea']} ({SEA_EN[sea]})" if sea else KIND_EN.get(w["kind"], w["kind"])
+
+
+def next_serial(doc: Dict, ser: str) -> int:
+    """Next number of a series this month. Never below a number already in the month's register, so the
+    sequence carries on even if the counter were lost; episodes carried over from last month do not count."""
+    used = [int(r["serial"]) for r in doc.get("warnings", []) if not r.get("from_month") and series(r) == ser]
+    n = max([int(doc["counters"].get(ser, 0))] + used) + 1
+    doc["counters"][ser] = n
+    return n
+
+
 def _same_episode(rec: Dict, card: Dict) -> bool:
-    return (rec["kind"] == card["kind"] and set(rec["keys"]) & set(card["keys"])
+    return (rec["kind"] == card["kind"] and series(rec) == series(card) and set(rec["keys"]) & set(card["keys"])
             and _ts(card["start"]) <= _ts(rec["end"]) + pd.Timedelta(hours=EPISODE_GAP_H))
 
 
@@ -287,7 +329,7 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
     withdrawn = [x for x in (withdrawn or []) if x.get("kind") in KIND_AR and x.get("keys")]
     recs = doc["warnings"]
     for c in carried or []:                     # episodes still running from last month keep their number
-        if not any(r.get("from_month") == c["month"] and r["serial"] == c["serial"] and r["kind"] == c["kind"] for r in recs):
+        if not any(r.get("from_month") == c["month"] and r["serial"] == c["serial"] and series(r) == series(c) for r in recs):
             recs.append({**c, "from_month": c["month"]})
             changed = True
     active = [r for r in recs if r["status"] == "active"]
@@ -297,13 +339,14 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
             continue
         rec = next((r for r in active if _same_episode(r, c)), None)
         if rec is None:
-            n = doc["counters"].get(c["kind"], 0) + 1
-            doc["counters"][c["kind"]] = n
-            rec = {"serial": n, "month": doc["month"], "kind": c["kind"], "title": KIND_AR[c["kind"]], "level": c["level"],
+            n = next_serial(doc, series(c))
+            rec = {"serial": n, "month": doc["month"], "kind": c["kind"], "title": title_ar(c), "level": c["level"],
                    "keys": list(c["keys"]), "areas": list(c.get("areas_ar") or c["areas"]),
                    "start": _ts(c["start"]).isoformat(), "end": _ts(c["end"]).isoformat(),
                    "issued": now.isoformat(), "last_seen": now.isoformat(), "updates": 0, "status": "active",
                    "details": list(c.get("details_ar") or c["details"])}
+            if sea_of(c):
+                rec["sea"] = sea_of(c)
             recs.append(rec)
             active.append(rec)
             changed = True
@@ -412,8 +455,8 @@ def _low_note(r: Dict, ar: bool) -> str:
 def to_frame(doc: Dict, lang: str = "ar") -> pd.DataFrame:
     ar = lang == "ar"
     rows = []
-    for r in sorted(doc.get("warnings", []), key=lambda r: (r["kind"], r.get("from_month", ""), r["serial"])):
-        kind = KIND_AR.get(r["kind"], r["kind"]) if ar else KIND_EN.get(r["kind"], r["kind"])
+    for r in sorted(doc.get("warnings", []), key=lambda r: (series(r), r.get("from_month", ""), r["serial"])):
+        kind = title_ar(r) if ar else title_en(r)
         num = f"{r['serial']}" + ((" (من الشهر السابق)" if ar else " (from previous month)") if r.get("from_month") else "")
         rows.append({
             ("النوع" if ar else "Type"): kind, ("الرقم" if ar else "No."): num,

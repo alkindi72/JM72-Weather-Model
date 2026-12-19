@@ -119,11 +119,13 @@ def compose(item: dict) -> Tuple[List[str], str]:
     serial = int(d.get("serial") or 0)
     month = d.get("month") or dt(d["start"]).strftime("%Y-%m")
     y, m = (int(x) for x in month.split("-"))
-    name = KIND_AR.get(kind, "تحذير")
+    sea = d.get("sea") if kind == "sea" else None
+    name = d.get("title") or KIND_AR.get(kind, "تحذير")
+    code = {"gulf": "SG", "oman": "SO"}.get(sea) or CODE.get(kind, "WX")      # each sea has its own numbering
     news = news_kind(item)
     updates = int(d.get("updates") or 0)
 
-    p1 = f"{CODE.get(kind, 'WX')}-{month}-{serial:02d} ({name} رقم {serial} لشهر {MONTHS_AR[m - 1]} {y})"
+    p1 = f"{code}-{month}-{serial:02d} ({name} رقم {serial} لشهر {MONTHS_AR[m - 1]} {y})"
     tag = {"new": "تحذير جديد", "update": f"تحديث رقم {updates}", "cancel": "إلغاء"}[news]
     p2 = f"{LEVEL_TXT.get(level, level)} ({tag})"
     p3 = name
@@ -190,7 +192,10 @@ def due(items: List[dict], sent: Dict[str, str], now: datetime) -> List[dict]:
 
 def warning_key(item: dict) -> Tuple[str, str, int]:
     d = item.get("_71wm") or {}
-    return (str(d.get("month")), str(d.get("kind")), int(d.get("serial") or 0))
+    kind = str(d.get("kind"))
+    if kind == "sea" and d.get("sea"):          # الخليج العربي and بحر عُمان are numbered apart
+        kind = f"sea_{d['sea']}"
+    return (str(d.get("month")), kind, int(d.get("serial") or 0))
 
 
 def latest_only(items: List[dict]) -> Tuple[List[dict], List[dict]]:

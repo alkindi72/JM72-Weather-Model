@@ -846,7 +846,7 @@ def compute_probs(hourly, api_times, name, coords, dt):
         fp = _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
         cams_ = (_CAMS_RUN.get(name) or {}).get(dt.strftime("%Y-%m-%dT%H:00"))
         precip = g("precipitation", 0.0)
-        res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_, sst=_SST_RUN or None)
+        res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_)
         # downslope wind off the Hajar (terrain_flow): the physics value replaces the model wind when stronger
         wind, gust = res.get("wind", wind), res.get("gust", gust)
         storm, fog, alkous, shamal, drizzle, why = res["storm"], res["fog"], res["kous"], res["dust"], res["rain"], res["why"]
@@ -1045,31 +1045,6 @@ def fetch_metar_now() -> Dict[str, Dict]:
 
 
 _CAMS_RUN: Dict[str, Dict[str, float]] = {}
-_SST_RUN: Dict[str, float] = {}
-
-
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def sea_temperatures() -> Dict[str, float]:
-    """Sea-surface temperature (°C) of the Arabian Gulf and the Sea of Oman off the UAE, mean of the next 24 h of the
-    Open-Meteo marine forecast, for the fog physics (fog_physics.py: the moisture of the sea air). Empty when the
-    marine forecast is unavailable; the fog physics then uses its monthly climatology."""
-    pts = {"gulf": warnings_ai.SEA_POINTS["gulf_ad"], "oman": warnings_ai.SEA_POINTS["oman_fuj"]}
-    try:
-        r = om_get(om_url("marine"), {"latitude": ",".join(str(v[2]) for v in pts.values()),
-                                      "longitude": ",".join(str(v[3]) for v in pts.values()),
-                                      "hourly": "sea_surface_temperature", "forecast_days": 1, "timezone": "Asia/Dubai"},
-                   timeout=20)
-        r.raise_for_status()
-        rows = r.json()
-        rows = rows if isinstance(rows, list) else [rows]
-        out = {}
-        for k, row in zip(pts, rows):
-            vals = [float(x) for x in ((row.get("hourly") or {}).get("sea_surface_temperature") or []) if x is not None]
-            if vals and 10.0 <= sum(vals) / len(vals) <= 38.0:
-                out[k] = round(sum(vals) / len(vals), 1)
-        return out
-    except Exception:
-        return {}
 AGREE_FOG_MIN = 60      # a model "sees" fog at this index (the warning line is 70, see warnings_ai.HAZARDS)
 AGREE_WIND_MIN = 40     # km/h; the wind warning line is 45 km/h on the mean of the models
 
@@ -1084,9 +1059,8 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
     timeline = [base + timedelta(hours=i) for i in range(24 * 5)]
     timeline_str = [f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')} - {dt.strftime('%H:%M')}" for dt in timeline]
     ok, live = fetch_live(STATIONS, cycle)
-    global _CAMS_RUN, _SST_RUN
+    global _CAMS_RUN
     _CAMS_RUN = fetch_station_cams()
-    _SST_RUN = sea_temperatures()
     LEARNED = trained_learner()
     AIFS = fetch_aifs_surface(cycle) if LEARNED else {}
     rows: List[Dict[str, Any]] = []

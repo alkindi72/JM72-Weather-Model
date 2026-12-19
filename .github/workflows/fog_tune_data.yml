@@ -1,0 +1,27 @@
+name: Fog tuning data (one-off, this branch only)
+on:
+  push:
+    branches: [tune/fog-data]
+    paths: [tools/fog_tune_data.py, .github/workflows/fog_tune_data.yml]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install "numpy>=2.0,<2.3" "pandas>=2.2,<3.0" "requests>=2.32,<3.0"
+      - name: Export
+        env:
+          OPEN_METEO_API_KEY: ${{ secrets.OPEN_METEO_API_KEY }}
+        run: python tools/fog_tune_data.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fog-tune-data
+          path: out/
+          retention-days: 7

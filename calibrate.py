@@ -388,6 +388,7 @@ def indices(fc: pd.DataFrame, profiles: Dict[str, Dict]) -> pd.DataFrame:
             ws = v["ws10"]
         v["lift"] = flow["lift"]
         hour = pd.Timestamp(rec["hour"])
+        v["when"] = hour                  # season of the sea temperature for the fog physics (climatology here)
         res = terrain_ai.evaluate(fp, v, hour.hour, hour.month)
         rows.append({"station": rec["station"], "hour": hour, "storm_i": res["storm"],
                      "rain_i": terrain_ai.rain_prob(res["storm"], v["precip_prob"], res["kous_drizzle"], fp["lat"], fp["lon"]),
@@ -565,6 +566,8 @@ def usable(cal: Optional[Dict], ph: str) -> bool:
         r = cal["results"][ph]
     except (TypeError, KeyError):
         return False
+    if ph == "fog" and cal.get("fog_index") != terrain_ai.FOG_INDEX_VERSION:
+        return False              # trained on another fog index: its coefficients do not fit this one
     if "use" in r:
         return bool(r["use"])
     t = r.get("test", {})        # older files: same rule

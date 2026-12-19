@@ -18,10 +18,12 @@ from __future__ import annotations
 import math
 import struct
 import zlib
+from datetime import datetime
 from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
+import fog_physics
 import terrain_flow
 
 # ---------------------------------------------------------------------------
@@ -360,78 +362,42 @@ def kous(fp: Dict, v: Dict, hour: int) -> Tuple[float, float, List[str]]:
     return round(_c(k, 0, 95), 1), round(_c(dz, 0, 60), 1), why
 
 
-# Version of the fog index below; calibrate.py writes it into calibration.json so a calibration can be matched to
-# the index it was trained on. 2 (Dec 2026): peak moved from 05:00 to around sunrise and fog hours run to 10:59.
-FOG_INDEX_VERSION = 2
-
-
-def fog_peak_hour(month: int) -> int:
-    """Hour (local) when fog is most likely. Fog here forms in the last hours of the night and is thickest around
-    and just after sunrise (about 07:00 in winter, 05:30 in summer). calibration.json (Dec 2026) found the old index,
-    which peaked at 05:00, matched the airport reports best when moved two hours later (fog lag +2 h)."""
-    return 7 if month in (10, 11, 12, 1, 2, 3) else 6
-
-
-def fog_saturation(dd: float) -> float:
-    """0-1 from the dew-point depression (°C): 1 at 0.2 °C or less, 0 at 3.2 °C or more."""
-    return _c((3.2 - dd) / 3.0)
+# Version of the fog index; calibrate.py writes it into calibration.json and calibrate.usable() only applies a fog
+# calibration trained on the same version. 3 (Dec 2026): fog from physics (fog_physics.py): sea moisture, cooling
+# to saturation, wind, Fog Stability Index and the local terrain, replacing the empirical index of version 2.
+FOG_INDEX_VERSION = fog_physics.VERSION
 
 
 def fog_hours(hour: int) -> bool:
     """Hours when the fog index is computed: 20:00 to 10:59 local."""
-    return hour >= 20 or hour <= 10
+    return fog_physics.fog_hours(hour)
 
 
-def fog_potential(fp: Dict, v: Dict, hour: int, month: int) -> float:
-    """The fog index the hour would have if the air were saturated (everything but the moisture term), 0-100.
-    app.py multiplies it by fog_saturation() of an observation-corrected dew point for the first hours."""
-    if fp["elev"] > 450 or not fog_hours(hour):
-        return 0.0
-    f, _ = fog(fp, {**v, "td2": v["t2"], "vis": None}, hour, month, cap=False)
-    return f
+def fog_detail(fp: Dict, v: Dict, hour: int, month: int, cap: bool = True) -> Dict:
+    """fog_physics.fog_point for one hour: index, expected visibility, adjusted dew-point depression and reasons.
+
+    v may carry "when" (the forecast time, for the season of the sea temperature) and "sst" (sea temperature,
+    °C, {"gulf": .., "oman": ..} or one value); without them the time is built from hour/month and the sea
+    temperature comes from the climatology."""
+    when = v.get("when") or datetime(2026, month, 15, hour)
+    sst = v.get("sst")
+    if isinstance(sst, dict):
+        sst = sst.get(fog_physics.sea_of(fp))
+    fv = {"t2": v["t2"], "td2": v.get("td2"), "rh2": v.get("rh2"), "ws10": v["ws10"], "wd10": v.get("wd10"),
+          "t850": v.get("t850"), "ws850": v.get("ws850"), "ws925": v.get("ws925"), "vis": v.get("vis")}
+    return fog_physics.fog_point(fp, fv, when, sst=sst, onshore_deg=_onshore_from(fp, fog_physics.sea_of(fp)), cap=cap)
+
+
+def _onshore_from(fp: Dict, sea: str) -> float:
+    """Bearing the sea breeze of that sea blows toward at the point (from its nearest coast inland)."""
+    _, near = _dist_polyline(fp["lon"], fp["lat"], OMAN_COAST if sea == "oman" else GULF_COAST)
+    return _bearing(near[0], near[1], fp["lon"], fp["lat"])
 
 
 def fog(fp: Dict, v: Dict, hour: int, month: int, cap: bool = True) -> Tuple[float, List[str]]:
-    """Radiation / advection fog probability 0-95 with reasons."""
-    why: List[str] = []
-    if fp["elev"] > 450:                               # mountain tops get cloud, not radiation fog
-        return 0.0, why
-    if not fog_hours(hour):
-        return 0.0, why
-    t2, td2 = v["t2"], v.get("td2")
-    dd = (t2 - td2) if td2 is not None and td2 == td2 else (100 - v["rh2"]) / 5
-    sat = fog_saturation(dd)
-    calm = _c((14 - v["ws10"]) / 12)
-    jet = _c((24 - v.get("ws925", v["ws10"] * 1.6)) / 16)      # low-level jet keeps the layer mixed
-    clear = _c(1 - v.get("cloud_mid", 0) / 80)                  # mid/high cloud stops radiative cooling
-    ph = fog_peak_hour(month)
-    hd = min(abs(hour - ph), 24 - abs(hour - ph))        # fog peaks around sunrise
-    peak = math.exp(-(hd / 3.0) ** 2)
-    season = 1.15 if month in (11, 12, 1, 2, 3) else (0.9 if month in (9, 10, 4) else 0.55)
-    terrain = 1.0
-    if fp["tpi"] < -10:
-        terrain *= 1.2
-        why.append("basin")
-    if fp["surface"] == "sabkha":
-        terrain *= 1.2
-        why.append("sabkha")
-    if 5 <= fp["d_gulf"] <= 90 and not fp["island"]:
-        terrain *= 1.1                                   # sea-breeze moisture left inland after sunset
-        why.append("advected_moisture")
-    if fp["surface"] == "urban":
-        terrain *= 0.85
-    f = 100 * sat * calm * jet * clear * season * terrain * (0.55 + 0.45 * peak)
-    vis = v.get("vis")
-    if vis is not None and vis == vis and vis < 2000:
-        f = max(f, 100 * _c((2000 - vis) / 1800) * 0.9)
-        why.append("model_visibility")
-    if sat > .6:
-        why.append("saturated")
-    if jet < .4:
-        why.append("jet_mixing")
-    if not cap:
-        return round(_c(f, 0, 100), 1), why
-    return round(_c(f, 0, 95), 1), why
+    """Radiation / advection fog index 0-95 with reasons (fog_physics.py)."""
+    r = fog_detail(fp, v, hour, month, cap)
+    return r["index"], r["why"]
 
 
 def shamal(fp: Dict, v: Dict, hour: int) -> Tuple[float, List[str]]:
@@ -473,10 +439,10 @@ def shamal(fp: Dict, v: Dict, hour: int) -> Tuple[float, List[str]]:
 def evaluate(fp: Dict, v: Dict, hour: int, month: int) -> Dict:
     s, ws = convection(fp, v, hour)
     k, dz, wk = kous(fp, v, hour)
-    f, wf = fog(fp, v, hour, month)
+    fd = fog_detail(fp, v, hour, month)
     d, wd = shamal(fp, v, hour)
-    return {"storm": s, "kous": k, "kous_drizzle": dz, "fog": f, "shamal": d, "fog_pot": fog_potential(fp, v, hour, month),
-            "why": {"storm": ws, "kous": wk, "fog": wf, "shamal": wd}}
+    return {"storm": s, "kous": k, "kous_drizzle": dz, "fog": fd["index"], "fog_vis": fd["vis_m"], "shamal": d,
+            "why": {"storm": ws, "kous": wk, "fog": fd["why"], "shamal": wd}}
 
 
 def rain_prob(storm: float, precip_prob: float, kous_drizzle: float, lat: float, lon: float) -> float:
@@ -515,6 +481,10 @@ REASONS = {
     "advected_moisture": ("رطوبة أدخلها نسيم البحر عصراً", "moisture carried inland by the afternoon sea breeze"),
     "model_visibility": ("النماذج تتوقع تدنياً في الرؤية", "models expect low visibility"),
     "saturated": ("الحرارة تقترب من نقطة الندى", "temperature close to the dew point"),
+    "sea_moisture": ("رطوبة بحرية من الخليج العربي يحملها نسيم البحر وتيار الليل الخفيف",
+                     "sea moisture from the Arabian Gulf carried in by the sea breeze and the light night flow"),
+    "hajar_drainage": ("رياح ليلية هابطة من جبال الحجر تخلط الهواء", "night drainage wind off the Hajar mixing the air"),
+    "wind_mixing": ("رياح سطحية تخلط الطبقة القريبة من الأرض", "surface wind mixing the layer near the ground"),
     "jet_mixing": ("رياح علوية تمنع تكوّن الضباب", "low-level jet mixing the air"),
     "jet_mixdown": ("نزول رياح 925 هيكتوباسكال إلى السطح نهاراً", "the 925 hPa jet mixing down by day"),
     "nw_flow": ("رياح شمالية غربية (شمال)", "northwesterly shamal"),
@@ -578,8 +548,12 @@ def dust_combined(local: float, conc: Optional[float], wind: Optional[float] = N
     return float(min(100.0, comb)), a >= 15.0 and a > local
 
 
-def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: Optional[float] = None) -> Dict:
-    """g(key, default) reads one hourly model value. Returns storm/rain/fog/kous/dust (0-100) and the physical reasons."""
+def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: Optional[float] = None,
+                   sst: Optional[Dict[str, float]] = None) -> Dict:
+    """g(key, default) reads one hourly model value. Returns storm/rain/fog/kous/dust (0-100) and the physical reasons.
+
+    sst: sea temperature (°C) of the Arabian Gulf and the Sea of Oman, {"gulf": .., "oman": ..}, for the fog physics
+    (climatology when None)."""
     temp = g("temperature_2m", 35.0)
     rh = g("relative_humidity_2m", 50.0)
     wind_dir = g("winddirection_10m", 0.0)
@@ -598,6 +572,7 @@ def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: 
         "cloud_low": g("cloudcover_low", 0.0), "cloud_mid": g("cloudcover_mid", 0.0),
         "vis": g("visibility"), "soil": g("soil_moisture_0_to_1cm"), "precip_prob": precip_prob,
         "t925": g("temperature_925hPa"), "t850": g("temperature_850hPa"), "t700": g("temperature_700hPa"),
+        "when": dt, "sst": sst,
     }
     if v["cin"] is None:
         v["cin"] = 0.0
@@ -610,7 +585,7 @@ def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: 
     res = evaluate(fp, v, dt.hour, dt.month)
     out = {"storm": res["storm"], "fog": res["fog"], "kous": res["kous"], "dust": res["shamal"],
            "rain": rain_prob(res["storm"], precip_prob, res["kous_drizzle"], lat, lon), "why": res["why"],
-           "dust_wind": res["shamal"], "fog_pot": res["fog_pot"],
+           "dust_wind": res["shamal"], "fog_vis": res["fog_vis"],
            "wind": v["ws10"], "gust": v["gust"], "wind_model": wind, "flow": flow}
     if dust_ext is not None:
         out["dust"], adv = dust_combined(res["shamal"], dust_ext, v["ws10"])

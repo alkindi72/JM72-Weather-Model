@@ -4439,11 +4439,12 @@ if _PAGE == "lab" and lab_gate():
             st.info(tr("لا توجد تحذيرات مسجلة لهذا الشهر.", "No warnings recorded for this month."))
         else:
             _cnt = {}
-            for r_ in _doc["warnings"]:
-                _cnt[r_["kind"]] = _cnt.get(r_["kind"], 0) + 1
+            for r_ in _doc["warnings"]:      # marine warnings are counted per sea, like their numbers
+                _k = warn_archive.title_ar(r_) if lang == "ar" else warn_archive.title_en(r_)
+                _cnt[_k] = _cnt.get(_k, 0) + 1
             st.markdown("<div style='display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px'>" + "".join(
                 f"<span style='background:#eef2ff;color:#3730a3;border-radius:999px;padding:5px 12px;font-weight:800;font-size:14px'>"
-                f"{(warn_archive.KIND_AR if lang == 'ar' else warn_archive.KIND_EN).get(k_, k_)}: <bdi>{v_}</bdi></span>" for k_, v_ in _cnt.items()) + "</div>",
+                f"{k_}: <bdi>{v_}</bdi></span>" for k_, v_ in _cnt.items()) + "</div>",
                         unsafe_allow_html=True)
             st.dataframe(_frame, hide_index=True, use_container_width=True)
         _d1, _d2 = st.columns(2)

@@ -482,14 +482,16 @@ def sea_warnings(points: Dict[str, Dict], now: pd.Timestamp, lang: str, lead_h: 
             if wt:
                 details.append(wt)
         end = last + pd.Timedelta(hours=1)
-        out.append({"kind": "sea", "icon": "🌊", "title": ("تحذير اضطراب بحر — " + state[0]) if ar else ("Marine warning — " + state[1]),
+        sea_ar, sea_en = ("بحر عُمان", "Sea of Oman") if key.startswith("oman") else ("الخليج العربي", "Arabian Gulf")
+        out.append({"kind": "sea", "icon": "🌊", "sea": "oman" if key.startswith("oman") else "gulf",
+                    "title": (f"تحذير اضطراب بحر في {sea_ar} — " + state[0]) if ar else (f"Marine warning ({sea_en}) — " + state[1]),
                     "level": level, "areas": [name_ar if ar else name_en], "keys": [key], "start": start, "end": end, "now": start <= now,
                     "observed": False, "period": period_text(start, end, now, lang), "details": details,
                     "advice": ADVICE["sea"][0 if ar else 1]})
     # one marine warning per sea, listing both points of the same sea
     merged: Dict[str, Dict] = {}
     for w in out:
-        sea = "gulf" if ("الخليج العربي" in w["areas"][0] or "Gulf" in w["areas"][0]) else "oman"
+        sea = w["sea"]           # each sea keeps its own warning and its own monthly numbering
         if sea not in merged:
             merged[sea] = w
             continue

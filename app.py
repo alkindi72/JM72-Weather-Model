@@ -5642,13 +5642,19 @@ h3{{margin:0 0 10px;color:#0f172a;font-size:20px}}
 .m{{color:#334155;font-size:14px}}.cmp{{margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f0}}
 .bar{{height:9px;background:#f1f5f9;border-radius:99px;overflow:hidden;margin-top:6px}}.bar div{{height:100%;border-radius:99px;animation:gr 1.6s ease both}}
 @keyframes gr{{from{{width:0}}}}@keyframes up{{from{{opacity:0;transform:translateY(14px)}}to{{opacity:1;transform:none}}}}
-</style></head><body><h3>📅 {tr('سجلات الإمارات في مثل هذا اليوم', 'UAE records on this date')} — <bdi>{uae_now.day} {(_MONTHS_AR[uae_now.month - 1] if _ar else uae_now.strftime('%B'))}</bdi></h3>
-<div class='g'>{''.join(out)}</div>
+</style></head><body><div id='rw' style='padding-bottom:6px'><h3>📅 {tr('سجلات الإمارات في مثل هذا اليوم', 'UAE records on this date')} — <bdi>{uae_now.day} {(_MONTHS_AR[uae_now.month - 1] if _ar else uae_now.strftime('%B'))}</bdi></h3>
+<div class='g'>{''.join(out)}</div></div>
 <script>document.querySelectorAll('.cnt').forEach(e=>{{const t=+e.dataset.v;let s=null;
  function f(ts){{if(!s)s=ts;const p=Math.min(1,(ts-s)/1400);e.textContent=(t*(1-Math.pow(1-p,3))).toFixed(1);if(p<1)requestAnimationFrame(f);}}
- requestAnimationFrame(f);}});</script></body></html>""", height=330)
-            st.caption(tr("المصدر: الأرشيف المناخي السنوي للمركز الوطني للأرصاد حتى ديسمبر 2025؛ المقارنة مع أعلى/أدنى حرارة في تنبؤ 71WM لكل محطات اليوم.",
-                          "Source: NCM yearly climate almanac to Dec 2025; compared with the highest/lowest 71WM forecast temperature across stations today."))
+ requestAnimationFrame(f);}});
+// on phones the cards stack and outgrow the 330px frame: grow the frame (and Streamlit's box around it) to fit them
+function fitFrame(){{const w=document.getElementById('rw');if(!w)return;
+ try{{const fe=window.frameElement;if(!fe)return;const want=Math.max(330,Math.ceil(w.offsetHeight)+20);
+  if(Math.abs((parseFloat(fe.style.height)||fe.offsetHeight)-want)>1)fe.style.height=want+'px';
+  let a=fe.parentElement;for(let i=0;i<3&&a;i++,a=a.parentElement){{const box=a.getAttribute('data-testid')==='stElementContainer';
+   if(box||a.style.height||a.getBoundingClientRect().height<want-1){{a.style.height=want+'px';a.style.minHeight=want+'px';}}if(box)break;}}}}catch(e){{}}}}
+if(window.ResizeObserver)new ResizeObserver(()=>requestAnimationFrame(fitFrame)).observe(document.getElementById('rw'));
+window.addEventListener('resize',fitFrame);fitFrame();</script></body></html>""", height=330)
 
     # ---------------- quiz ----------------
     if _CPAGE == "quiz":

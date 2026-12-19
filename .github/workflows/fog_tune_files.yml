@@ -1,0 +1,28 @@
+name: Fog tuning data to a branch (one-off)
+on:
+  push:
+    branches: [tune/fog-data]
+    paths: [.github/workflows/fog_tune_files.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fog-tune-data
+          run-id: 50538557028
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: data
+      - name: Commit to tune/fog-data-files
+        run: |
+          ls -la data
+          cd data
+          git init -q -b tune/fog-data-files
+          git config user.name "71wm-bot"
+          git config user.email "71wm-bot@users.noreply.github.com"
+          git add .
+          git commit -q -m "Four-year fog record for tuning (one-off, delete after)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:tune/fog-data-files

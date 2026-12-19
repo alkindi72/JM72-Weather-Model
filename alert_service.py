@@ -143,7 +143,8 @@ CORE = ("temperature_2m,relative_humidity_2m,dew_point_2m,cape,winddirection_10m
         "cloudcover_low,precipitation_probability,visibility")
 EXTRA = ("lifted_index,convective_inhibition,boundary_layer_height,total_column_integrated_water_vapour,"
          "windspeed_925hPa,winddirection_925hPa,windspeed_850hPa,winddirection_850hPa,windspeed_700hPa,"
-         "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm")
+         "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm,"
+         "temperature_925hPa,temperature_700hPa")
 
 
 def all_points() -> List[Tuple[str, str, float, float, str, Optional[float]]]:

@@ -43,6 +43,7 @@ import numpy as np
 import pandas as pd
 
 import terrain_ai
+import terrain_flow
 
 AIRPORTS = {
     "OMAA": ("مطار أبوظبي", "Abu Dhabi", 24.433, 54.6511), "OMAD": ("مطار البطين", "Al Bateen", 24.4283, 54.4581),
@@ -60,7 +61,7 @@ CORE = ("temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,c
         "temperature_500hPa,cloudcover_low,precipitation_probability,visibility")
 EXTRA = ("lifted_index,convective_inhibition,boundary_layer_height,total_column_integrated_water_vapour,windspeed_925hPa,"
          "winddirection_925hPa,windspeed_850hPa,winddirection_850hPa,windspeed_700hPa,winddirection_700hPa,"
-         "relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm,precipitation")
+         "relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm,precipitation,temperature_925hPa,temperature_700hPa")
 
 
 # ---------------------------------------------------------------------------
@@ -379,6 +380,13 @@ def indices(fc: pd.DataFrame, profiles: Dict[str, Dict]) -> pd.DataFrame:
         if v["precip_prob"] is None:   # archived runs rarely keep the probability: derive a proxy from the amount
             pr = g("precipitation", 0.0)
             v["precip_prob"] = 0.0 if pr <= 0 else min(80.0, 25 + 40 * pr)
+        # same mountain flow as the site (terrain_flow), so the calibration is trained on the index the site shows
+        v.update({"t925": g("temperature_925hPa"), "t850": g("temperature_850hPa"), "t700": g("temperature_700hPa")})
+        flow = terrain_flow.evaluate(fp, v)
+        if flow["lee"].get("active"):
+            v["ws10"], v["gust"], v["downslope"] = flow["lee"]["wind"], flow["lee"]["gust"], True
+            ws = v["ws10"]
+        v["lift"] = flow["lift"]
         hour = pd.Timestamp(rec["hour"])
         res = terrain_ai.evaluate(fp, v, hour.hour, hour.month)
         rows.append({"station": rec["station"], "hour": hour, "storm_i": res["storm"],

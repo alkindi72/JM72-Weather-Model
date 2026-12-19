@@ -484,7 +484,7 @@ def sea_warnings(points: Dict[str, Dict], now: pd.Timestamp, lang: str, lead_h: 
         end = last + pd.Timedelta(hours=1)
         sea_ar, sea_en = ("بحر عُمان", "Sea of Oman") if key.startswith("oman") else ("الخليج العربي", "Arabian Gulf")
         out.append({"kind": "sea", "icon": "🌊", "sea": "oman" if key.startswith("oman") else "gulf",
-                    "title": (f"تحذير اضطراب بحر في {sea_ar} — " + state[0]) if ar else (f"Marine warning ({sea_en}) — " + state[1]),
+                    "title": (f"تحذير اضطراب البحر في {sea_ar} — " + state[0]) if ar else (f"Marine warning ({sea_en}) — " + state[1]),
                     "level": level, "areas": [name_ar if ar else name_en], "keys": [key], "start": start, "end": end, "now": start <= now,
                     "observed": False, "period": period_text(start, end, now, lang), "details": details,
                     "advice": ADVICE["sea"][0 if ar else 1]})

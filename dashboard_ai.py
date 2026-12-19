@@ -89,9 +89,9 @@ def decisions(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None,
     lvl = 2 if gust >= 45 or wave >= 2.0 else 1 if gust >= 30 or wave >= 1.2 else 0
     out.append({"key": "sea", "icon": "🚤", "title": "الرحلات البحرية" if ar else "Sea trips", "level": lvl,
                 "score": max(gust / 60 * 100, wave / 2.5 * 100),
-                "text": (f"هبات حتى {gust:.0f} كم/س" + (f" وموج حتى {wave:.1f} م" if wave_max is not None else "")
+                "text": (f"هبات حتى {gust:.0f} كم/س" + (f" وموج حتى {max(1, round(wave * 3.28084))} قدم" if wave_max is not None else "")
                          + (". يُنصح بتأجيل الرحلات الصغيرة." if lvl == 2 else ". تحلَّ بالحذر للقوارب الصغيرة." if lvl == 1 else ". البحر مناسب للأنشطة."))
-                if ar else (f"Gusts up to {gust:.0f} km/h" + (f", waves up to {wave:.1f} m" if wave_max is not None else "")
+                if ar else (f"Gusts up to {gust:.0f} km/h" + (f", waves up to {max(1, round(wave * 3.28084))} ft" if wave_max is not None else "")
                             + (". Postpone small-boat trips." if lvl == 2 else ". Small craft take care." if lvl == 1 else ". Fine for marine activities."))})
 
     # outdoor exercise: coolest apparent hour in the next 12 h (national median)

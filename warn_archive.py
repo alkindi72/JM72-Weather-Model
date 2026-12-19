@@ -26,7 +26,7 @@ CANCEL_AFTER_H = 2         # a warning that vanished before its end and stayed a
                            # (one withdrawn because its chance fell to the issue line or below is closed at once)
 TOUCH_EVERY_H = 1          # "last seen" is refreshed at most hourly, to keep writes rare
 KIND_AR = {"fog": "تحذير ضباب", "storm": "تحذير عواصف رعدية", "rain": "تحذير أمطار", "dust": "تحذير غبار",
-           "wind": "تحذير رياح نشطة", "sea": "تحذير اضطراب بحر", "now": "تنبيه حدوث"}
+           "wind": "تحذير رياح نشطة", "sea": "تحذير اضطراب البحر", "now": "تنبيه حدوث"}
 KIND_EN = {"fog": "Fog warning", "storm": "Thunderstorm warning", "rain": "Rain warning", "dust": "Dust warning",
            "wind": "Strong wind warning", "sea": "Marine warning", "now": "Occurrence alert"}
 # marine warnings: one numbering series per sea (keys of warnings_ai.SEA_POINTS start with the sea's name)

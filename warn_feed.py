@@ -70,7 +70,7 @@ def _sea(r: Dict) -> Optional[str]:
 def _title(r: Dict) -> str:
     sea = _sea(r)
     if sea:
-        return f"تحذير اضطراب بحر في {SEA_AR[sea]}"
+        return f"تحذير اضطراب البحر في {SEA_AR[sea]}"
     return r.get("title", "تحذير")
 
 

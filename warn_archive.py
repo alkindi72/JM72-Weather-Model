@@ -324,7 +324,7 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
 
     withdrawn: hazards and areas the site left out because their chance is at or below the issue line
     (warnings_ai.WARN_MIN_CHANCE), or, with reason "obs_cleared", because the airports there no longer report
-    the fog that was observed. A warning still in force there is cancelled at once (or loses those areas)."""
+    the fog that was observed, or, with reason "obs_calm", because the strong wind observed there has eased. A warning still in force there is cancelled at once (or loses those areas)."""
     changed = False
     withdrawn = [x for x in (withdrawn or []) if x.get("kind") in KIND_AR and x.get("keys")]
     recs = doc["warnings"]
@@ -386,6 +386,8 @@ def merge(doc: Dict, cards: List[Dict], now: pd.Timestamp, carried: Optional[Lis
             r["cancelled_at"], r["cancel_reason"] = now.isoformat(), low.get("reason") or "low_chance"
             if r["cancel_reason"] == "obs_cleared":
                 r["cleared_vis_km"] = low.get("vis_km")
+            elif r["cancel_reason"] == "obs_calm":
+                r["cleared_wind_kmh"] = low.get("wind_kmh")
             else:
                 r["chance"], r["min_chance"] = low.get("chance"), low.get("min_chance")
         elif now - _ts(r["last_seen"]) >= pd.Timedelta(hours=CANCEL_AFTER_H):
@@ -444,6 +446,11 @@ def _low_note(r: Dict, ar: bool) -> str:
         if ar:
             return " (انتهى بتحسّن الرؤية المرصودة في المطار" + (f" إلى {v:g} كم" if v is not None else "") + ")"
         return " (ended: airport visibility improved" + (f" to {v:g} km" if v is not None else "") + ")"
+    if r.get("cancel_reason") == "obs_calm":
+        v = r.get("cleared_wind_kmh")
+        if ar:
+            return " (انتهى بهدوء الرياح المرصودة في المطار" + (f" إلى {v} كم/س" if v is not None else "") + ")"
+        return " (ended: airport wind eased" + (f" to {v} km/h" if v is not None else "") + ")"
     if r.get("cancel_reason") != "low_chance":
         return ""
     pr = r.get("chance")

@@ -15,6 +15,8 @@ from typing import Dict, List, Optional, Set
 
 import pandas as pd
 
+import airport_wind
+
 DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 DAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
@@ -177,7 +179,8 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                   lang: str, observed_storm: bool = False, fog_now_sectors: Optional[Set[str]] = None,
                   vis_from_dust=None, min_chance: Optional[float] = None,
                   withdrawn: Optional[List[Dict]] = None, fog_obs: Optional[Dict[str, Dict]] = None,
-                  fog_cleared: Optional[Dict[str, Dict]] = None, fog_likely: Optional[Dict[str, Dict]] = None) -> List[Dict]:
+                  fog_cleared: Optional[Dict[str, Dict]] = None, fog_likely: Optional[Dict[str, Dict]] = None,
+                  wind_obs: Optional[Dict[str, Dict]] = None, wind_cleared: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     """df needs TS (hourly timestamps), Station, Sector and the hazard columns.
 
     A sector is warned only when the hazard's chance there is above min_chance (WARN_MIN_CHANCE by default);
@@ -192,6 +195,12 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
     fog_likely: {sector: airport report} from airport_fog.status()["likely"]: the airport shows the signs that come
     before fog (air almost saturated, calm, falling visibility or patches of fog). Those sectors get a yellow fog
     warning for the next hours, with the measured values, whatever the model chance.
+
+    wind_obs: {sector: airport report} from airport_wind.status()["wind"]: strong wind (mean 45 km/h or more)
+    observed at the airport. The wind warning is issued there from the observation, with the measured wind, even
+    when the models show none, and runs to the report's "end" (airport_wind: 3 to 6 hours past the last strong
+    report). wind_cleared: {sector: report} from airport_wind.status()["cleared"]; a wind warning those sectors no
+    longer get is withdrawn at once, with the wind the airport now reports.
 
     The issue line is per type (min_chance_for); min_chance, when given, is used for every type. Model rows count
     for a hazard only where at least AGREE_MIN of the models agree on that hazard (AGREE_COL); a table without
@@ -224,7 +233,7 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
         model_chances: List[float] = []       # chances of the areas warned from the model
         for sector in sector_map:
             part = base[base["Sector"] == sector]
-            obs = obs_map.get(sector) if kind == "fog" else None
+            obs = obs_map.get(sector) if kind == "fog" else ((wind_obs or {}).get(sector) if kind == "wind" else None)
             pre = likely_map.get(sector) if kind == "fog" else None
             if part.empty and obs is None and pre is None:
                 continue
@@ -239,13 +248,15 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
                     continue                  # convection rarely starts before late morning
                 w = part[(part["TS"] >= start) & (part["TS"] <= last)]
                 s_peak = float(series.loc[start:last].max())
-            else:                             # fog observed at the airport, none in the model: the report decides
+            else:                             # fog or wind observed at the airport, none in the model: the report decides
                 start, last, w, s_peak = now, now, part.iloc[0:0], 0.0
             seen = obs is not None
             if seen:
                 onset = pd.Timestamp(obs["onset"]) if obs.get("onset") else now
-                start = min(start, onset, now)
-                last = max(last, _obs_hold_end(now) - pd.Timedelta(hours=1))
+                # observed wind starts at the first strong report (fog keeps its start at the current hour)
+                start = min(start, onset) if (kind == "wind" and win) else (onset if kind == "wind" else min(start, onset, now))
+                hold_end = pd.Timestamp(obs["end"]) if kind == "wind" and obs.get("end") else _obs_hold_end(now)
+                last = max(last, hold_end - pd.Timedelta(hours=1))
                 seen_obs.append(obs)
             ch = chance_of(kind, w, s_peak) if win else None
             if pre is not None and not seen and (ch is None or ch <= k_min):
@@ -291,6 +302,11 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
             low_starts = [low_starts[i] for i in keep]
             low_ends = [low_ends[i] for i in keep]
             low_chances = [low_chances[i] for i in keep]
+        calm = [s_ for s_ in (wind_cleared or {}) if kind == "wind" and s_ in sector_map and s_ not in keys]
+        if calm and withdrawn is not None:    # the airports report the wind has eased: withdraw the wind warning now
+            v_ = [wind_cleared[s_].get("wind_kmh") for s_ in calm if wind_cleared[s_].get("wind_kmh") is not None]
+            withdrawn.append({"kind": kind, "keys": calm, "start": now, "end": now + pd.Timedelta(hours=1),
+                              "reason": "obs_calm", "wind_kmh": max(v_) if v_ else None})
         if low_keys and withdrawn is not None:
             withdrawn.append({"kind": kind, "keys": low_keys, "start": min(low_starts), "end": max(low_ends),
                               "chance": int(round(max(low_chances))), "min_chance": k_min})
@@ -366,9 +382,24 @@ def land_warnings(df: pd.DataFrame, sector_map: Dict[str, List[str]], sector_en:
             if conc:
                 details.append((f"تركيز الغبار قرب السطح حتى {conc:.0f} ميكروغرام/م³") if ar else (f"Surface dust up to {conc:.0f} µg/m³"))
         else:
-            level = 3 if peak >= 60 else (2 if peak >= 50 else 1)
-            if "Shamal Index" in w and float(w["Shamal Index"].max()) >= 30:
+            m_level = 3 if peak >= 60 else (2 if peak >= 50 else 1)
+            level = m_level if model_areas else 1
+            wind_seen = sorted((o for o in seen_obs if o.get("icao")), key=lambda o: -(o.get("peak_kmh") or 0))
+            for o in wind_seen:
+                level = max(level, _wind_obs_level(o.get("level_kmh")))
+                details.append(_wind_obs_line(o, ar))
+            dusty = [o for o in wind_seen if o.get("dust_wx")]
+            for o in dusty:
+                details.append(_wind_dust_line(o, ar))
+            if not dusty and "Shamal Index" in w and float(w["Shamal Index"].max()) >= 30:
                 details.append("قد تثير الغبار والأتربة وتخفض مدى الرؤية" if ar else "May raise dust and reduce visibility")
+            if wind_seen:
+                if model_areas:
+                    details.append("مصدر التحذير: رصد فعلي من تقارير المطارات (METAR)، وتوقعات النماذج لبقية المناطق" if ar
+                                   else "Source: observed in airport reports (METAR), and the model forecast for the other areas")
+                else:
+                    details.append("مصدر التحذير: رصد فعلي من تقارير المطارات (METAR)" if ar
+                                   else "Source: observed in airport reports (METAR)")
         if not now_flag and model_chances and max(model_chances) < WARN_FULL_LEVEL_CHANCE:
             level = 1                         # issued on a modest chance: "possible", yellow at most
         wt = _wind_text(w, lang)
@@ -395,6 +426,56 @@ def _obs_hold_end(now: pd.Timestamp) -> pd.Timestamp:
     if now.hour < FOG_OBS_MORNING_END - 1:
         end = max(end, now.normalize() + pd.Timedelta(hours=FOG_OBS_MORNING_END))
     return end
+
+
+def _wind_obs_level(kmh: Optional[float]) -> int:
+    """Level of a wind warning from the measured mean wind: the same lines as the model warning (HAZARDS["wind"])."""
+    if kmh is None:
+        return 1
+    return 3 if kmh >= 60 else (2 if kmh >= 50 else 1)
+
+
+def _wind_obs_line(o: Dict, ar: bool) -> str:
+    """'الرياح المرصودة في مطار الفجيرة الدولي الساعة 16:50: غربية بسرعة 48 كم/س (26 عقدة)، وبلغت 50 كم/س الساعة 16:05'"""
+    t = str(o.get("obs_time") or "")[11:16]
+    d = o.get("dir_deg")
+    v, kt, g = o.get("wind_kmh"), o.get("wind_kt"), o.get("gust_kmh")
+    pk, pt = o.get("peak_kmh"), str(o.get("peak_time") or "")[11:16]
+    name = (o.get("name_ar") if ar else o.get("name_en")) or o.get("icao")
+    if ar:
+        line = f"الرياح المرصودة في {name}" + (f" الساعة {t}" if t else "") + ": "
+        line += (f"{_cardinal(d, 'ar')} " if d is not None else "") + (f"بسرعة {v} كم/س" if v is not None else "")
+        line += f" ({kt:.0f} عقدة)" if isinstance(kt, (int, float)) else ""
+        if pk is not None and v is not None and pk > v and pt:
+            line += f"، وبلغت {pk} كم/س الساعة {pt}"
+        if g is not None:
+            line += f"، مع هبات حتى {g} كم/س"
+        return line
+    line = f"Observed wind at {name}" + (f" at {t}" if t else "") + ": "
+    line += (f"{_cardinal(d, 'en')} " if d is not None else "") + (f"{v} km/h" if v is not None else "")
+    line += f" ({kt:.0f} kt)" if isinstance(kt, (int, float)) else ""
+    if pk is not None and v is not None and pk > v and pt:
+        line += f", reaching {pk} km/h at {pt}"
+    if g is not None:
+        line += f", gusting to {g} km/h"
+    return line
+
+
+def _wind_dust_line(o: Dict, ar: bool) -> str:
+    """'رُصد غبار متطاير في مطار الفجيرة الدولي، وانخفض مدى الرؤية الأفقية إلى 5 كم الساعة 16:05'"""
+    words = airport_wind.dust_words(o.get("dust_wx")) or ("غبار", "dust")
+    t = str(o.get("dust_time") or "")[11:16]
+    vis = o.get("dust_vis_m")
+    name = (o.get("name_ar") if ar else o.get("name_en")) or o.get("icao")
+    if ar:
+        line = f"رُصد {words[0]} في {name}"
+        if vis is not None and vis < 10000:
+            line += f"، وانخفض مدى الرؤية الأفقية إلى {vis / 1000:g} كم" + (f" الساعة {t}" if t else "")
+        return line
+    line = f"{words[1].capitalize()} observed at {name}"
+    if vis is not None and vis < 10000:
+        line += f", horizontal visibility down to {vis / 1000:g} km" + (f" at {t}" if t else "")
+    return line
 
 
 def _pre_line(o: Dict, ar: bool) -> str:

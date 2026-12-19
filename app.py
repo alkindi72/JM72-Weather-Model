@@ -33,6 +33,7 @@ import dashboard_ai
 import terrain_ai
 import warnings_ai
 import airport_fog
+import airport_wind
 import ncm_synop
 import warn_archive
 import forecast_feed
@@ -750,18 +751,36 @@ def ncm_station_reports() -> List[Dict]:
 
 
 @st.cache_data(ttl=300, show_spinner=False)
+def airport_metar_items() -> List[Dict]:
+    """METAR and SPECI reports of the UAE airports for the last few hours (aviationweather.gov JSON), one request
+    shared by the fog and the wind warnings. An empty list when the reports cannot be read (kept 5 minutes, as before)."""
+    try:
+        r = requests.get("https://aviationweather.gov/api/data/metar",
+                         params={"ids": ",".join(airport_fog.AIRPORTS), "format": "json",
+                                 "hours": max(airport_fog.LOOKBACK_H, airport_wind.LOOKBACK_H)},
+                         timeout=15)
+        if r.status_code != 200:
+            return []
+        data = r.json()
+    except Exception:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _metar_since(items: List[Dict], hours: float) -> List[Dict]:
+    """The reports of the last `hours` hours only (the fog rules were written for airport_fog.LOOKBACK_H)."""
+    since = datetime.now(timezone.utc).timestamp() - hours * 3600
+    return [it for it in items if isinstance(it, dict) and isinstance(it.get("obsTime"), (int, float)) and it["obsTime"] >= since]
+
+
+@st.cache_data(ttl=300, show_spinner=False)
 def airport_fog_status() -> Dict[str, Dict[str, Dict]]:
     """Fog observed now at the UAE airports, per warning area (see airport_fog.py), from the METAR and SPECI
     reports of the last few hours. It drives the fog warnings: fog seen at an airport is warned at once, and the
     warning is withdrawn when the airports clear."""
     try:
-        r = requests.get("https://aviationweather.gov/api/data/metar",
-                         params={"ids": ",".join(airport_fog.AIRPORTS), "format": "json", "hours": airport_fog.LOOKBACK_H},
-                         timeout=15)
-        if r.status_code != 200:
-            raise ValueError(r.status_code)
-        data = r.json()
-        st_ = airport_fog.status(data if isinstance(data, list) else [], utc_now() + timedelta(hours=4))
+        data = _metar_since(airport_metar_items(), airport_fog.LOOKBACK_H)
+        st_ = airport_fog.status(data, utc_now() + timedelta(hours=4))
     except Exception:
         st_ = {"fog": {}, "cleared": {}, "likely": {}}
     # inland areas: the NCM automatic stations (ncm_synop.py), where no airport already speaks for the area
@@ -773,6 +792,17 @@ def airport_fog_status() -> Dict[str, Dict[str, Dict]]:
         except Exception:
             pass
     return st_
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def airport_wind_status() -> Dict[str, Dict[str, Dict]]:
+    """Strong wind (mean 45 km/h or more) observed now at the UAE airports, per warning area (see airport_wind.py).
+    It drives the wind warning where the models miss the wind: issued from the reports, held 3 to 6 hours past the
+    last strong report, and withdrawn once the airports report the wind has eased below 37 km/h."""
+    try:
+        return airport_wind.status(airport_metar_items(), utc_now() + timedelta(hours=4))
+    except Exception:
+        return {"wind": {}, "cleared": {}}
 
 
 TS_PATTERN = re.compile(r"(?:^|\s)(?:[+-]|VC)?(?:TS[A-Z]*|\S*CB\b|\S*TCU\b)")
@@ -1646,6 +1676,7 @@ _now_w = pd.Timestamp(uae_now).floor("h")
 warn_cards: List[Dict[str, Any]] = []
 _fog_now: set = set()
 _fog_st: Dict[str, Dict[str, Dict]] = {"fog": {}, "cleared": {}}
+_wind_st: Dict[str, Dict[str, Dict]] = {"wind": {}, "cleared": {}}
 _withdrawn_w: List[Dict[str, Any]] = []   # warnings left out because their chance is too low (for the register)
 if not df.empty:
     try:
@@ -1654,9 +1685,12 @@ if not df.empty:
         # fog seen at an airport (visibility below 1 km) is warned from the report itself, whatever the model chance
         _fog_st = airport_fog_status()
         _fog_now = set(_fog_st["fog"])
+        # strong wind measured at an airport (mean 45 km/h or more) is warned from the reports, whatever the models
+        _wind_st = airport_wind_status()
         # only warnings whose calibrated chance is above warnings_ai.WARN_MIN_CHANCE are issued
         warn_cards = warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, lang, observed_storm=has_observed_storm(),
                                                fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"], fog_likely=_fog_st.get("likely"),
+                                               wind_obs=_wind_st["wind"], wind_cleared=_wind_st["cleared"],
                                                vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn_w)
     except Exception as _exc:
         warn_cards, _withdrawn_w = [], []
@@ -1682,6 +1716,7 @@ try:   # the register is kept in Arabic whatever the visitor's language; numbers
     _withdrawn: List[Dict[str, Any]] = _withdrawn_w if lang == "ar" else []
     _cards_ar = warn_cards if lang == "ar" else ((warnings_ai.land_warnings(_wdf, SECTOR_MAP, SECTOR_EN, _now_w, "ar", observed_storm=has_observed_storm(),
                                             fog_obs=_fog_st["fog"], fog_cleared=_fog_st["cleared"], fog_likely=_fog_st.get("likely"),
+                                            wind_obs=_wind_st["wind"], wind_cleared=_wind_st["cleared"],
                                             vis_from_dust=dustlib.visibility_km, withdrawn=_withdrawn)
                   + warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
                  if not df.empty else warnings_ai.sea_warnings(sea_points_data(), _now_w, "ar"))
@@ -1691,7 +1726,7 @@ try:   # the register is kept in Arabic whatever the visitor's language; numbers
                        "withdrawn": [{"kind": x["kind"], "keys": x["keys"], "start": pd.Timestamp(x["start"]).isoformat(),
                                       "end": pd.Timestamp(x["end"]).isoformat(), "chance": x.get("chance"),
                                       "min_chance": x.get("min_chance"), "reason": x.get("reason"),
-                                      "vis_km": x.get("vis_km")} for x in _withdrawn]},
+                                      "vis_km": x.get("vis_km"), "wind_kmh": x.get("wind_kmh")} for x in _withdrawn]},
                       ensure_ascii=False, sort_keys=True)
     _reg = warn_register(_sig, _now_w.isoformat())
     for c in warn_cards:

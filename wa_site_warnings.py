@@ -150,6 +150,10 @@ def cancel_reason(d: dict) -> str:
         v = d.get("cleared_vis_km")
         return ("سبب الإلغاء: تحسّنت الرؤية المرصودة في المطارات" + (f" إلى {v:g} كم" if v is not None else "")
                 + " ولم يعد الضباب مرصوداً")
+    if d.get("cancel_reason") == "obs_calm":
+        v = d.get("cleared_wind_kmh")
+        return ("سبب الإلغاء: هدأت الرياح المرصودة في المطارات" + (f" إلى {v} كم/س" if v is not None else "")
+                + "، ولم تعد بقوة التحذير")
     if d.get("cancel_reason") == "low_chance":
         pr = d.get("chance")
         return "سبب الإلغاء: انخفض الاحتمال الفعلي لحدوثها" + (f" إلى نحو {pr}٪" if pr is not None else "") \

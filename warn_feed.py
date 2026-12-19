@@ -147,6 +147,10 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
             v = r.get("cleared_vis_km")
             lines.append("سبب الإلغاء: تحسّنت الرؤية المرصودة في المطارات" + (f" إلى {v:g} كم" if v is not None else "")
                          + " ولم يعد الضباب مرصوداً")
+        if r.get("cancel_reason") == "obs_calm":
+            v = r.get("cleared_wind_kmh")
+            lines.append("سبب الإلغاء: هدأت الرياح المرصودة في المطارات" + (f" إلى {v} كم/س" if v is not None else "")
+                         + "، ولم تعد بقوة التحذير")
         if r.get("cancel_reason") == "low_chance":
             pr, line = r.get("chance"), r.get("min_chance")
             lines.append("سبب الإلغاء: انخفض الاحتمال الفعلي لحدوثها" + (f" إلى نحو {pr}٪" if pr is not None else "")
@@ -168,7 +172,7 @@ def to_items(recs: List[Dict], now: datetime, site_url: str = SITE_URL) -> List[
                      "end": end.isoformat(), "issued": issued.isoformat(), "status": status,
                      "updates": updates, "details": details,
                      "cancel_reason": r.get("cancel_reason"), "chance": r.get("chance"),
-                     "cleared_vis_km": r.get("cleared_vis_km")},
+                     "cleared_vis_km": r.get("cleared_vis_km"), "cleared_wind_kmh": r.get("cleared_wind_kmh")},
         })
     items.sort(key=lambda i: i["published"], reverse=True)
     return items[:MAX_ITEMS]

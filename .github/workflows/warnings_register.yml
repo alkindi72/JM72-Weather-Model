@@ -26,8 +26,18 @@ jobs:
 
       - name: Install a headless browser
         run: |
+          # Chromium's system libraries come from Ubuntu's own archive. The runner image also lists
+          # Microsoft's package server, and when that server refuses requests (403 on 20 Dec 2026)
+          # apt fails and the whole visit is lost, so take it out of apt's list before installing.
+          sudo grep -rl "packages.microsoft.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
           pip install "playwright>=1.47,<2"
-          python -m playwright install --with-deps chromium
+          # A short mirror hiccup shouldn't cost the hourly visit: try the install up to 3 times.
+          for try in 1 2 3; do
+            python -m playwright install --with-deps chromium && exit 0
+            echo "browser install failed (try $try), retrying in 20s"
+            sleep 20
+          done
+          exit 1
 
       - name: Open the site and let it run
         env:

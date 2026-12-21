@@ -5,7 +5,7 @@
 <link>https://jm72-weather-model.onrender.com</link>
 <description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Mon, 21 Dec 2026 07:01:58 +0400</lastBuildDate>
+<lastBuildDate>Mon, 21 Dec 2026 11:02:18 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
 <item>
@@ -22,7 +22,7 @@
 <guid isPermaLink="false">71wm-2026-12-sea-oman-2-u0</guid>
 <pubDate>Sun, 20 Dec 2026 14:00:00 +0400</pubDate>
 <category>sea</category>
-<description>تحذير اضطراب البحر في بحر عُمان (2)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: عرض بحر عُمان&lt;br/&gt;يبدأ: الاثنين 21 ديسمبر 2026، الساعة 02:00&lt;br/&gt;ينتهي: الاثنين 21 ديسمبر 2026، الساعة 11:00&lt;br/&gt;الخصائص:&lt;br/&gt;• ارتفاع الموج: 4–5 قدم&lt;br/&gt;• فترة الموج: 5 ثوانٍ&lt;br/&gt;• الرياح: شمالية شرقية بسرعة 30–35 كم/س، تصل على شكل هبات إلى 45 كم/س&lt;br/&gt;الحالة: ساري</description>
+<description>تحذير اضطراب البحر في بحر عُمان (2)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: عرض بحر عُمان&lt;br/&gt;يبدأ: الاثنين 21 ديسمبر 2026، الساعة 02:00&lt;br/&gt;ينتهي: الاثنين 21 ديسمبر 2026، الساعة 11:00&lt;br/&gt;الخصائص:&lt;br/&gt;• ارتفاع الموج: 4–5 قدم&lt;br/&gt;• فترة الموج: 5 ثوانٍ&lt;br/&gt;• الرياح: شمالية شرقية بسرعة 30–35 كم/س، تصل على شكل هبات إلى 45 كم/س&lt;br/&gt;الحالة: انتهى</description>
 </item>
 <item>
 <title>تحديث: 🟠 تحذير رياح نشطة (1)، المستوى برتقالي: أبوظبي، الساحل الشرقي</title>

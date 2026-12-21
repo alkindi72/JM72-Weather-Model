@@ -5,7 +5,7 @@
 <link>https://jm72-weather-model.onrender.com</link>
 <description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Mon, 21 Dec 2026 01:02:12 +0400</lastBuildDate>
+<lastBuildDate>Mon, 21 Dec 2026 07:01:58 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
 <item>
@@ -63,14 +63,6 @@
 <pubDate>Fri, 18 Dec 2026 15:00:00 +0400</pubDate>
 <category>rain</category>
 <description>تحذير أمطار (1)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: الجبال الشرقية&lt;br/&gt;يبدأ: الجمعة 18 ديسمبر 2026، الساعة 15:00&lt;br/&gt;ينتهي: الجمعة 18 ديسمبر 2026، الساعة 13:00&lt;br/&gt;الخصائص:&lt;br/&gt;• الشدة: خفيفة&lt;br/&gt;• الرياح: جنوبية غربية بسرعة 15–20 كم/س، تصل على شكل هبات إلى 40 كم/س&lt;br/&gt;• الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو 45٪&lt;br/&gt;الحالة: أُلغي&lt;br/&gt;وقت الإلغاء: الجمعة 18 ديسمبر 2026، الساعة 15:00</description>
-</item>
-<item>
-<title>إلغاء: 🟡 تحذير ضباب (1)، المستوى أصفر: الظفرة</title>
-<link>https://jm72-weather-model.onrender.com/?p=control</link>
-<guid isPermaLink="false">71wm-2026-12-fog-1-u0-x</guid>
-<pubDate>Fri, 18 Dec 2026 09:00:00 +0400</pubDate>
-<category>fog</category>
-<description>تحذير ضباب (1)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: الظفرة&lt;br/&gt;يبدأ: الجمعة 18 ديسمبر 2026، الساعة 07:00&lt;br/&gt;ينتهي: الجمعة 18 ديسمبر 2026، الساعة 07:00&lt;br/&gt;الخصائص:&lt;br/&gt;• مؤشرات تكوّن الضباب في محطة الرويس الساعة 06:00: الحرارة 20° ونقطة الندى 19° (رطوبة 97٪)، الرياح 4 عقدة، محطة آلية لا تقيس الرؤية&lt;br/&gt;• متوقع تكوّن الضباب وانخفاض مدى الرؤية الأفقية إلى أقل من 1 كم خلال الساعات القادمة&lt;br/&gt;• الرياح: خفيفة متغيرة الاتجاه&lt;br/&gt;• مصدر التحذير: مؤشرات تسبق تكوّن الضباب في محطات الأرصاد الآلية للمركز الوطني للأرصاد (SYNOP)&lt;br/&gt;الحالة: أُلغي&lt;br/&gt;وقت الإلغاء: الجمعة 18 ديسمبر 2026، الساعة 09:00</description>
 </item>
 </channel>
 </rss>

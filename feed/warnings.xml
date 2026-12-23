@@ -5,7 +5,7 @@
 <link>https://jm72-weather-model.onrender.com</link>
 <description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Mon, 21 Dec 2026 13:02:10 +0400</lastBuildDate>
+<lastBuildDate>Wed, 23 Dec 2026 04:02:16 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
 <item>
@@ -31,22 +31,6 @@
 <pubDate>Sun, 20 Dec 2026 06:00:00 +0400</pubDate>
 <category>wind</category>
 <description>تحذير رياح نشطة (1)&lt;br/&gt;المستوى: برتقالي&lt;br/&gt;المناطق: أبوظبي، الساحل الشرقي&lt;br/&gt;يبدأ: الأحد 20 ديسمبر 2026، الساعة 03:00&lt;br/&gt;ينتهي: الأحد 20 ديسمبر 2026، الساعة 07:00&lt;br/&gt;الخصائص:&lt;br/&gt;• الرياح: غربية بسرعة 40–55 كم/س، تصل على شكل هبات إلى 69 كم/س&lt;br/&gt;• قد تثير الغبار والأتربة وتخفض مدى الرؤية&lt;br/&gt;الحالة: انتهى&lt;br/&gt;عدد التحديثات: 1</description>
-</item>
-<item>
-<title>إلغاء: 🟠 تحذير غبار (2)، المستوى برتقالي: الظفرة</title>
-<link>https://jm72-weather-model.onrender.com/?p=control</link>
-<guid isPermaLink="false">71wm-2026-12-dust-2-u0-x</guid>
-<pubDate>Sun, 20 Dec 2026 04:00:00 +0400</pubDate>
-<category>dust</category>
-<description>تحذير غبار (2)&lt;br/&gt;المستوى: برتقالي&lt;br/&gt;المناطق: الظفرة&lt;br/&gt;يبدأ: الأحد 20 ديسمبر 2026، الساعة 02:00&lt;br/&gt;ينتهي: الأحد 20 ديسمبر 2026، الساعة 04:00&lt;br/&gt;الخصائص:&lt;br/&gt;• مدى الرؤية الأفقية: قد ينخفض إلى نحو 1 كم&lt;br/&gt;• تركيز الغبار قرب السطح حتى 932 ميكروغرام/م³&lt;br/&gt;• الرياح: شمالية غربية بسرعة 30–40 كم/س، تصل على شكل هبات إلى 55 كم/س&lt;br/&gt;• الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو 46٪&lt;br/&gt;الحالة: أُلغي&lt;br/&gt;وقت الإلغاء: الأحد 20 ديسمبر 2026، الساعة 04:00&lt;br/&gt;سبب الإلغاء: انخفض الاحتمال الفعلي لحدوثها إلى نحو 40٪، وهو لا يتجاوز حد إصدار التحذير (40٪)</description>
-</item>
-<item>
-<title>🟡 تحذير أمطار (2)، المستوى أصفر: الجبال الشرقية</title>
-<link>https://jm72-weather-model.onrender.com/?p=control</link>
-<guid isPermaLink="false">71wm-2026-12-rain-2-u0</guid>
-<pubDate>Sun, 20 Dec 2026 02:00:00 +0400</pubDate>
-<category>rain</category>
-<description>تحذير أمطار (2)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: الجبال الشرقية&lt;br/&gt;يبدأ: الأحد 20 ديسمبر 2026، الساعة 02:00&lt;br/&gt;ينتهي: الأحد 20 ديسمبر 2026، الساعة 04:00&lt;br/&gt;الخصائص:&lt;br/&gt;• الشدة: خفيفة (حتى 0.5 مم/ساعة)&lt;br/&gt;• الرياح: غربية بسرعة 25–30 كم/س، تصل على شكل هبات إلى 55 كم/س&lt;br/&gt;• الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو 52٪&lt;br/&gt;الحالة: انتهى</description>
 </item>
 <item>
 <title>🟡 تحذير اضطراب البحر في بحر عُمان (1)، المستوى أصفر: عرض بحر عُمان</title>

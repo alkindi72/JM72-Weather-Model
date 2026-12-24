@@ -783,9 +783,15 @@ for dt in timeline:
 
 
 @st.cache_resource(ttl=7 * 86400, show_spinner=False)
+def terrain_dem():
+    """UAE elevation grid (AWS Terrain Tiles), or None when it cannot be reached."""
+    return terrain_ai.fetch_dem(lambda url, timeout=20: requests.get(url, timeout=timeout))
+
+
+@st.cache_resource(ttl=7 * 86400, show_spinner=False)
 def terrain_profiles() -> Tuple[Dict[str, Dict], bool]:
     """Terrain fingerprint for every forecast point, from real elevation (AWS Terrain Tiles) when reachable."""
-    dem = terrain_ai.fetch_dem(lambda url, timeout=20: requests.get(url, timeout=timeout))
+    dem = terrain_dem()
     return terrain_ai.build_profiles(STATIONS, ELEVATION, dem), dem is not None
 
 
@@ -807,8 +813,11 @@ def load_calibration() -> Optional[Dict]:
 _CAL_RUN = "unset"
 
 
-def compute_probs(hourly, api_times, name, coords, dt):
-    """Terrain-aware probabilities of thunderstorms, rain, fog, Al-Kous and wind-raised dust for one model/hour."""
+def compute_probs(hourly, api_times, name, coords, dt, fp=None, cams_name=None):
+    """Terrain-aware probabilities of thunderstorms, rain, fog, Al-Kous and wind-raised dust for one model/hour.
+
+    fp, cams_name: for a place that is not one of the stations (the visitor's own position): its own terrain
+    fingerprint, and the station whose CAMS dust it takes."""
     temp = app = 35.0
     rh = 50.0
     wind_dir = wind = gust = storm = fog = alkous = drizzle = shamal = 0.0
@@ -844,8 +853,8 @@ def compute_probs(hourly, api_times, name, coords, dt):
             _TERRAIN_RUN = terrain_profiles()[0]
         if _CAL_RUN == "unset":
             _CAL_RUN = load_calibration()
-        fp = _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
-        cams_ = (_CAMS_RUN.get(name) or {}).get(dt.strftime("%Y-%m-%dT%H:00"))
+        fp = fp or _TERRAIN_RUN.get(name) or terrain_ai.fingerprint(name, coords["lat"], coords["lon"], coords.get("type", ""), ELEVATION.get(name))
+        cams_ = (_CAMS_RUN.get(cams_name or name) or {}).get(dt.strftime("%Y-%m-%dT%H:00"))
         precip = g("precipitation", 0.0)
         res = terrain_ai.forecast_point(g, fp, dt, coords["lat"], coords["lon"], _CAL_RUN, dust_ext=cams_, sst=_SST_RUN or None)
         # downslope wind off the Hajar (terrain_flow): the physics value replaces the model wind when stronger
@@ -1875,6 +1884,165 @@ def load_landmark_photos() -> Dict[str, Dict]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# The visitor's own position (here_weather.py): the site's models computed at that exact point, and the sky
+# "now" from the satellite. Nothing here is cached across visitors or kept in om_guard's memory (keep=False):
+# the answer is held only in the visitor's own session, for HERE_TTL_S.
+# ---------------------------------------------------------------------------
+HERE_TTL_S = 1800
+HERE_BUDGET_SHARE = 0.8      # on the free Open-Meteo plan, the point lookups stop once 80 % of the daily limit is used
+
+
+def here_budget_ok() -> bool:
+    if OM_KEY:
+        return True
+    u = om_guard.usage()
+    return not u.get("paused") and float((u.get("today") or {}).get("weight", 0)) < HERE_BUDGET_SHARE * u["daily_limit"]
+
+
+def here_point_forecast(lat: float, lon: float, kind: str, near: str, hours: int = 7) -> Optional[Dict[str, Any]]:
+    """ECMWF, GFS and ICON at the exact point, through the same steps as every station: learned bias removed,
+    terrain physics (own fingerprint from the elevation grid), learned blend. Lists for `hours` hours from now."""
+    global _CAMS_RUN, _SST_RUN
+    models = ("ecmwf_ifs", "gfs_seamless", "icon_seamless")
+    hourly_vars = ("temperature_2m,apparent_temperature,relative_humidity_2m,cape,winddirection_10m,windspeed_10m,"
+                   "windgusts_10m,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_500hPa,"
+                   "temperature_850hPa,temperature_500hPa,cloudcover_low,precipitation_probability,visibility,"
+                   "dew_point_2m,precipitation,lifted_index,convective_inhibition,boundary_layer_height,"
+                   "total_column_integrated_water_vapour,windspeed_925hPa,winddirection_925hPa,windspeed_850hPa,"
+                   "winddirection_850hPa,windspeed_700hPa,winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,"
+                   "soil_moisture_0_to_1cm,temperature_925hPa,temperature_700hPa")
+    per_model: Dict[str, Dict] = {}
+    for model in models:
+        try:
+            r = om_get_point(om_url("forecast"), {"latitude": lat, "longitude": lon, "hourly": hourly_vars,
+                                                  "models": model, "forecast_days": 2, "timezone": "Asia/Dubai"})
+            if r.status_code == 200 and "hourly" in (data := r.json()):
+                per_model[model] = data["hourly"]
+        except Exception:
+            continue
+    if not per_model:
+        return None
+    _CAMS_RUN = fetch_station_cams()
+    _SST_RUN = sea_temperatures()
+    LEARNED = trained_learner()
+    fp = terrain_ai.fingerprint("here", lat, lon, kind, None, terrain_dem())
+    coords = {"lat": lat, "lon": lon, "type": kind}
+    times = [base + timedelta(hours=i) for i in range(hours)]
+
+    def corr_for(var: str, t_local: datetime):
+        lead = 1 if t_local <= base else min(3, 1 + int((t_local - base).total_seconds() // 86400))
+        return learner.correction(LEARNED, var, lead, lat, lon, (t_local.hour - 4) % 24) if LEARNED else None
+
+    def corrected(hourly: Dict, model_name: str) -> Dict:
+        """This model's learned bias removed before the weather rules run (as build_frame does per station)."""
+        if not LEARNED:
+            return hourly
+        n = len(hourly.get("time") or [])
+
+        def arr(k):
+            vals = hourly.get(k) or [None] * n
+            return np.array([np.nan if v is None else float(v) for v in vals], dtype=float)
+
+        T, APP, RH, W, G, TD = (arr(k) for k in ("temperature_2m", "apparent_temperature", "relative_humidity_2m",
+                                                  "windspeed_10m", "windgusts_10m", "dew_point_2m"))
+        TD = np.where(np.isnan(TD), learner.dew_from(T, RH), TD)
+        bT, bD, bW = np.zeros(n), np.zeros(n), np.zeros(n)
+        for i, t_ in enumerate(hourly.get("time") or []):
+            tl = datetime.fromisoformat(t_).replace(tzinfo=None)
+            if tl < base or tl > times[-1]:
+                continue                                   # only the hours the card shows
+            for var, b in (("temp", bT), ("dew", bD), ("wind", bW)):
+                c_ = corr_for(var, tl)
+                b[i] = c_["bias"].get(model_name, 0.0) if c_ else 0.0
+        T2, TD2 = T - bT, np.minimum(TD - bD, T - bT)
+        W2 = np.maximum(W - bW, 0.0)
+        G2 = np.where(W > 0.5, G * W2 / np.maximum(W, 0.5), G)
+        h = dict(hourly)
+        for k, v in (("temperature_2m", T2), ("apparent_temperature", APP - bT), ("dew_point_2m", TD2),
+                     ("relative_humidity_2m", learner.rh_from(T2, TD2)), ("windspeed_10m", W2), ("windgusts_10m", G2)):
+            h[k] = [None if np.isnan(x) else float(x) for x in v]
+        return h
+
+    per_time: Dict[datetime, List[Dict]] = {t: [] for t in times}
+    for model, raw in per_model.items():
+        hourly = corrected(raw, model)
+        api_times = [datetime.fromisoformat(t).replace(tzinfo=None) for t in hourly.get("time") or []]
+        if not api_times:
+            continue
+        for t in times:
+            p = compute_probs(hourly, api_times, "here", coords, t, fp=fp, cams_name=near)
+            p["model"] = model
+            per_time[t].append(p)
+    out = {k: [] for k in ("t", "f", "w", "g", "d", "h", "storm", "rain", "fog", "dust", "kous")}
+    for t in times:
+        probs = per_time[t]
+        if not probs:
+            for k in out:
+                out[k].append(None)
+            continue
+        avg = lambda k: sum(p_[k] for p_ in probs) / len(probs)
+        ec = [p_["storm"] for p_ in probs if "ecmwf" in p_["model"]]
+        ic = [p_["drizzle"] for p_ in probs if "icon" in p_["model"]]
+        temp, wind = avg("temp"), avg("wind")
+        if LEARNED:
+            ct, cw = corr_for("temp", t), corr_for("wind", t)
+            tb = learner.blend_values({p_["model"]: p_["temp"] for p_ in probs}, {**ct, "bias": {}} if ct else None)
+            wb = learner.blend_values({p_["model"]: p_["wind"] for p_ in probs}, {**cw, "bias": {}} if cw else None)
+            temp = tb if tb is not None else temp
+            wind = max(0.0, wb) if wb is not None else wind
+        out["t"].append(round(temp, 1))
+        out["f"].append(round(avg("app") + (temp - avg("temp")), 1))
+        out["w"].append(round(wind))
+        out["g"].append(round(avg("gust") * (wind / avg("wind")) if avg("wind") > 0.5 else avg("gust")))
+        out["d"].append(round((math.degrees(math.atan2(sum(math.sin(math.radians(p_["wind_dir"])) for p_ in probs),
+                                                       sum(math.cos(math.radians(p_["wind_dir"])) for p_ in probs))) + 360) % 360))
+        out["h"].append(round(avg("rh")))
+        out["storm"].append(round(sum(ec) / len(ec) if ec else avg("storm")))
+        out["rain"].append(round(sum(ic) / len(ic) if ic else avg("drizzle")))
+        out["fog"].append(round(avg("fog")))
+        out["dust"].append(round(avg("shamal")))
+        out["kous"].append(round(avg("alkous")))
+    out["times"] = [t.strftime("%H:00") for t in times]
+    out["iso"] = [t.strftime("%Y-%m-%dT%H:00:00") for t in times]
+    out["models"] = len(per_model)
+    out["elev"] = round(float(fp.get("elev", 0) or 0)) if fp.get("source") == "dem" else None
+    return out
+
+
+def here_satellite(lat: float, lon: float) -> Optional[Dict[str, Any]]:
+    """Sun reaching the ground at the point in the last hour, from geostationary satellites (Open-Meteo satellite
+    radiation: Meteosat over the Indian Ocean / MTG). Only by day; None at night or when not available."""
+    try:
+        r = om_get_point("https://satellite-api.open-meteo.com/v1/archive",
+                         {"latitude": lat, "longitude": lon, "hourly": "shortwave_radiation,diffuse_radiation",
+                          "models": "satellite_radiation_seamless", "past_days": 1, "forecast_days": 1,
+                          "timezone": "Asia/Dubai"}, free=True)
+        if r.status_code != 200:
+            return None
+        return here_weather.satellite_now(r.json(), lat, lon, pd.Timestamp(uae_now))
+    except Exception:
+        return None
+
+
+def om_get_point(url: str, params: Dict[str, Any], free: bool = False, timeout: int = 20):
+    """Open-Meteo for the visitor's point: counted by om_guard, never kept in its memory."""
+    return om_guard.get(url, params if free else om_params(params), timeout=timeout, keep=False)
+
+
+def here_data(lat: float, lon: float, kind: str, near: str) -> Dict[str, Any]:
+    """Point forecast + satellite, held in the visitor's session for HERE_TTL_S (same place, same hour)."""
+    key = (round(lat, 2), round(lon, 2), base.strftime("%Y%m%d%H"))
+    held = st.session_state.get("_here_data")
+    if held and held.get("key") == key and time.time() - held.get("at", 0) < HERE_TTL_S:
+        return held["data"]
+    data = {"point": None, "sat": None}
+    if here_budget_ok():
+        data = {"point": here_point_forecast(lat, lon, kind, near), "sat": here_satellite(lat, lon)}
+    st.session_state["_here_data"] = {"key": key, "at": time.time(), "data": data}
+    return data
+
+
 if _PAGE == "control":
     from html import escape as _e1
     _ar1 = lang == "ar"
@@ -1933,39 +2101,26 @@ if _PAGE == "control":
 
     # ---------------- weather where the visitor is: now + next 6 hours (here_weather.py) ----------------
     # The browser asks for the phone's position only after a tap (or by itself when the visitor allowed it before);
-    # it arrives rounded to about 1 km and stays in this session only: never logged, cached, stored or put in the URL.
+    # it arrives rounded to about 1 km and stays in this session only: never logged, shared-cached, stored or put in
+    # the URL. The models are computed at that exact point and the sky now comes from the satellite.
     if not df.empty:
-        _hc1, _hc2 = st.columns([1, 1])
-        with _hc1:
-            _geo = here_weather.locate(lang)
+        _geo = here_weather.locate(lang)
         _pos = here_weather.valid_position(_geo)
-        _from_gps = _pos is not None and here_weather.in_uae(*_pos)
-        if _geo != st.session_state.get("_here_geo_seen"):      # a new tap on the button: the phone's place wins again
-            st.session_state["_here_geo_seen"] = _geo
-            if _from_gps:
-                st.session_state["here_place"] = None
-        with _hc2:
-            _places = {k_: (ar_ if _ar1 else en_, la_, lo_) for k_, ar_, en_, la_, lo_ in here_weather.PLACES}
-            _pick = st.selectbox(tr("أو اختر مكانك", "Or pick your place"), list(_places), index=None,
-                                 format_func=lambda k_: _places[k_][0], key="here_place",
-                                 placeholder=tr("اختر مدينة أو منطقة", "Choose a city or area"),
-                                 label_visibility="collapsed")
-        if _pos is not None and not _from_gps:
-            st.info(tr("موقعك خارج نطاق تنبؤات 71WM (دولة الإمارات العربية المتحدة)، فاختر مكاناً من القائمة.",
-                       "Your location is outside 71WM's forecast area (the UAE). Pick a place from the list."))
-        # a place picked from the list wins over the phone's position (the visitor wants to see somewhere else)
-        _here = (_places[_pick][1], _places[_pick][2]) if _pick else (_pos if _from_gps else None)
-        if _here:
-            _hp = here_weather.point_payload(df, _now1, _here[0], _here[1], lang, station_label,
-                                             obs=fetch_metar_now(), stations=STATIONS)
+        if _pos is not None and not here_weather.in_uae(*_pos):
+            st.info(tr("موقعك خارج نطاق تنبؤات 71WM (دولة الإمارات العربية المتحدة).",
+                       "Your location is outside 71WM's forecast area (the UAE)."))
+        elif _pos is not None:
+            _near, _near_km = here_weather._nearest_station(df, *_pos)
+            _kind = (STATIONS.get(_near) or {}).get("type", "Inland") if _near else "Inland"
+            _hd = here_data(_pos[0], _pos[1], _kind, _near or "") if _near and _near_km <= here_weather.MAX_KM else {}
+            _hp = here_weather.point_payload(df, _now1, _pos[0], _pos[1], lang, station_label, obs=fetch_metar_now(),
+                                             stations=STATIONS, point=_hd.get("point"), sat=_hd.get("sat"))
             if _hp:
-                _hsec = here_weather.warning_sector(_here[0], _here[1], SECTOR_MAP, STATIONS)
-                _hcoast = (_hp.get("type") == "Coast")
-                st.markdown(here_weather.card_html(_hp, here_weather.matching_warnings(warn_cards, _hsec, _hcoast),
-                                                   _hsec, lang, not _pick, SECTOR_EN),
-                            unsafe_allow_html=True)
+                _hsec = here_weather.warning_sector(_pos[0], _pos[1], SECTOR_MAP, STATIONS)
+                st.markdown(here_weather.card_html(_hp, here_weather.matching_warnings(warn_cards, _hsec, _hp.get("type") == "Coast"),
+                                                   _hsec, lang, SECTOR_EN), unsafe_allow_html=True)
             else:
-                st.info(tr("لا توجد نقطة تنبؤ لـ 71WM قريبة من هذا المكان.", "No 71WM forecast point is near this place."))
+                st.info(tr("لا توجد نقطة تنبؤ لـ 71WM قريبة من موقعك.", "No 71WM forecast point is near your location."))
 
     if not df.empty and "Storm Probability" in df.columns:
         long_window = df[df["Time"].isin(timeline_str[:48])]

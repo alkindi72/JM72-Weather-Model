@@ -21,13 +21,13 @@
 (function () {
   var T = {
     ar: { btn: "📍 طقس موقعي", again: "📍 حدّث موقعي", wait: "يحدد الموقع...",
-          denied: "لم يُسمح بمعرفة الموقع. اختر مكانك من القائمة، أو اسمح بالموقع من إعدادات المتصفح.",
-          unavailable: "تعذّر تحديد الموقع الآن. اختر مكانك من القائمة.", unsupported: "المتصفح لا يدعم تحديد الموقع. اختر مكانك من القائمة.",
-          ok: "يُستخدم موقعك هنا فقط لاختيار أقرب نقطة تنبؤ، ولا يُحفظ." },
+          denied: "لم يُسمح بمعرفة الموقع. اسمح بالموقع لهذا الموقع من إعدادات المتصفح ثم اضغط الزر مرة أخرى.",
+          unavailable: "تعذّر تحديد الموقع الآن. تأكد أن خدمة الموقع (GPS) مفعّلة في الهاتف ثم حاول مرة أخرى.", unsupported: "المتصفح لا يدعم تحديد الموقع.",
+          ok: "يُستخدم موقعك هنا فقط لحساب الطقس عنده، ولا يُحفظ." },
     en: { btn: "📍 Weather where I am", again: "📍 Update my location", wait: "Finding your location...",
-          denied: "Location was not allowed. Pick your place from the list, or allow location in the browser settings.",
-          unavailable: "Could not get your location now. Pick your place from the list.", unsupported: "This browser cannot share a location. Pick your place from the list.",
-          ok: "Your location is used here only to pick the nearest forecast point, and is not kept." }
+          denied: "Location was not allowed. Allow location for this site in the browser settings, then tap the button again.",
+          unavailable: "Could not get your location now. Check that location (GPS) is on, then try again.", unsupported: "This browser cannot share a location.",
+          ok: "Your location is used here only to compute the weather there, and is not kept." }
   };
   var L = T.ar, started = false, located = false, b = document.getElementById("b"), m = document.getElementById("m");
 
@@ -50,7 +50,7 @@
       var st = err && err.code === 1 ? "denied" : (err && err.code === 3 ? "timeout" : "unavailable");
       m.textContent = st === "denied" ? L.denied : L.unavailable; height();
       value({ status: st });
-    }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 300000 });
   }
   b.addEventListener("click", ask);
 

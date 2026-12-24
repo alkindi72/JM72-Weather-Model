@@ -141,15 +141,20 @@ def _refused(code: int) -> requests.Response:
 
 
 def get(url: str, params: Dict[str, Any], timeout: int = 20,
-        http_get: Optional[Callable[..., requests.Response]] = None) -> requests.Response:
+        http_get: Optional[Callable[..., requests.Response]] = None, keep: bool = True) -> requests.Response:
     """requests.get for Open-Meteo, counted and protected. Same return type and errors as requests.get,
-    except that a refused or failed request returns the last good answer when there is one."""
+    except that a refused or failed request returns the last good answer when there is one.
+
+    keep=False: counted, and paused after a 429 like the rest, but the answer is neither kept nor served from the
+    kept ones (a visitor's own position must not stay in memory, nor push the site's forecasts out of it)."""
     global _blocked_until, _last_refusal
     http_get = http_get or requests.get
-    key = _key(url, params)
+    key = _key(url, params) if keep else None
+    saved_for = (lambda k: _saved(k)) if keep else (lambda k: None)
+    keep_answer = _keep if keep else (lambda k, r: None)
 
     if time.time() < _blocked_until:                 # paused after a 429: do not call
-        saved = _saved(key)
+        saved = saved_for(key)
         if saved is not None:
             _bump("served_saved")
             return saved
@@ -161,14 +166,14 @@ def get(url: str, params: Dict[str, Any], timeout: int = 20,
         r = http_get(url, params=params, timeout=timeout)
     except requests.RequestException:
         _bump("errors")
-        saved = _saved(key)
+        saved = saved_for(key)
         if saved is not None:
             _bump("served_saved")
             return saved
         raise
 
     if r.status_code == 200:
-        _keep(key, r)
+        keep_answer(key, r)
         return r
     if r.status_code == 429 or r.status_code >= 500:
         _bump("refused")
@@ -179,7 +184,7 @@ def get(url: str, params: Dict[str, Any], timeout: int = 20,
                 wait = COOLDOWN_S
             _blocked_until = time.time() + max(60.0, min(wait, 3600.0))
             _last_refusal = _utc().strftime("%Y-%m-%d %H:%M UTC")
-        saved = _saved(key)
+        saved = saved_for(key)
         if saved is not None:
             _bump("served_saved")
             return saved

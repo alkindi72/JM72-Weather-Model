@@ -42,6 +42,7 @@ import lab_physics
 import lab_views
 import calibrate
 import home_views
+import here_weather
 import streamlit.components.v1 as components
 from streamlit_autorefresh import st_autorefresh
 
@@ -1929,6 +1930,42 @@ if _PAGE == "control":
         st.markdown(f"<div class='cc-alert ok'><div class='hd' style='font-size:15px'><span class='cc-ping'></span>"
                     f"{tr('لا تحذيرات ضمن مهلة النشر (12 ساعة للبحر، و6 ساعات للغبار والرياح والمطر، و3 ساعات للعواصف والضباب).', 'No warnings inside the lead window (12 h for sea; 6 h for dust, wind and rain; 3 h for storms and fog).')}</div></div>",
                     unsafe_allow_html=True)
+
+    # ---------------- weather where the visitor is: now + next 6 hours (here_weather.py) ----------------
+    # The browser asks for the phone's position only after a tap (or by itself when the visitor allowed it before);
+    # it arrives rounded to about 1 km and stays in this session only: never logged, cached, stored or put in the URL.
+    if not df.empty:
+        _hc1, _hc2 = st.columns([1, 1])
+        with _hc1:
+            _geo = here_weather.locate(lang)
+        _pos = here_weather.valid_position(_geo)
+        _from_gps = _pos is not None and here_weather.in_uae(*_pos)
+        if _geo != st.session_state.get("_here_geo_seen"):      # a new tap on the button: the phone's place wins again
+            st.session_state["_here_geo_seen"] = _geo
+            if _from_gps:
+                st.session_state["here_place"] = None
+        with _hc2:
+            _places = {k_: (ar_ if _ar1 else en_, la_, lo_) for k_, ar_, en_, la_, lo_ in here_weather.PLACES}
+            _pick = st.selectbox(tr("أو اختر مكانك", "Or pick your place"), list(_places), index=None,
+                                 format_func=lambda k_: _places[k_][0], key="here_place",
+                                 placeholder=tr("اختر مدينة أو منطقة", "Choose a city or area"),
+                                 label_visibility="collapsed")
+        if _pos is not None and not _from_gps:
+            st.info(tr("موقعك خارج نطاق تنبؤات 71WM (دولة الإمارات العربية المتحدة)، فاختر مكاناً من القائمة.",
+                       "Your location is outside 71WM's forecast area (the UAE). Pick a place from the list."))
+        # a place picked from the list wins over the phone's position (the visitor wants to see somewhere else)
+        _here = (_places[_pick][1], _places[_pick][2]) if _pick else (_pos if _from_gps else None)
+        if _here:
+            _hp = here_weather.point_payload(df, _now1, _here[0], _here[1], lang, station_label,
+                                             obs=fetch_metar_now(), stations=STATIONS)
+            if _hp:
+                _hsec = here_weather.warning_sector(_here[0], _here[1], SECTOR_MAP, STATIONS)
+                _hcoast = (_hp.get("type") == "Coast")
+                st.markdown(here_weather.card_html(_hp, here_weather.matching_warnings(warn_cards, _hsec, _hcoast),
+                                                   _hsec, lang, not _pick, SECTOR_EN),
+                            unsafe_allow_html=True)
+            else:
+                st.info(tr("لا توجد نقطة تنبؤ لـ 71WM قريبة من هذا المكان.", "No 71WM forecast point is near this place."))
 
     if not df.empty and "Storm Probability" in df.columns:
         long_window = df[df["Time"].isin(timeline_str[:48])]

@@ -306,11 +306,12 @@ def observed_now(rec: Optional[Dict], now: pd.Timestamp) -> Optional[Dict]:
 
 
 def city_payload(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None, hours: int = 24,
-                 obs: Optional[Dict[str, Dict]] = None) -> Dict:
+                 obs: Optional[Dict[str, Dict]] = None, cities: Optional[List[Tuple]] = None) -> Dict:
     """Hourly series at the forecast point nearest to each showcase city.
 
     obs: latest parsed report per airport (ICAO -> obs_archive.parse record). Where one is fresh and the airport is
-    near the city, the first hour ("now") takes the observed wind, humidity and dust instead of the model's."""
+    near the city, the first hour ("now") takes the observed wind, humidity and dust instead of the model's.
+    cities: (key, ar, en, lat, lon, scene) entries in place of CITIES (here_weather.py passes the visitor's place)."""
     label = label or (lambda s: s)
     w = _window(df, now, hours)
     if w.empty:
@@ -318,7 +319,7 @@ def city_payload(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None, hou
     times = sorted(w["TS"].unique())
     pts = w.groupby("Station")[["Latitude", "Longitude"]].first()
     out = []
-    for key, ar, en, la, lo, scene in CITIES:
+    for key, ar, en, la, lo, scene in (cities or CITIES):
         d2 = (pts["Latitude"] - la) ** 2 + ((pts["Longitude"] - lo) * math.cos(math.radians(la))) ** 2
         st = d2.idxmin()
         if d2[st] > 0.6 ** 2:
@@ -328,7 +329,7 @@ def city_payload(df: pd.DataFrame, now: pd.Timestamp, lang: str, label=None, hou
         def a(col, nd=0):
             return [None if pd.isna(v) else round(float(v), nd) for v in part[col]] if col in part else [0] * len(times)
 
-        city = {"key": key, "name": ar if lang == "ar" else en, "station": label(st), "lat": la, "lon": lo, "scene": scene,
+        city = {"key": key, "name": ar if lang == "ar" else en, "station": label(st), "station_id": st, "lat": la, "lon": lo, "scene": scene,
                 "t": a("Temperature", 1), "f": a("Apparent Temp"), "w": a("Wind"), "g": a("Gust"), "d": a("Wind Dir"),
                 "h": a("Humidity"), "storm": a("Storm Probability"), "rain": a("Drizzle Prob"),
                 "fog": a("Fog Probability"), "dust": a("Shamal Index"), "kous": a("AlKous Prob")}

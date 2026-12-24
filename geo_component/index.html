@@ -1,0 +1,81 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; font-family: 'Tajawal', 'Segoe UI', system-ui, sans-serif; }
+  .w { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 2px; }
+  button { font: inherit; font-size: 16px; font-weight: 800; color: #fff; cursor: pointer; border: 0; border-radius: 999px;
+           padding: 9px 18px; background: linear-gradient(135deg, #0f172a, #0c4a6e); box-shadow: 0 6px 14px rgba(12,74,110,.25); }
+  button:disabled { opacity: .6; cursor: wait; }
+  .m { font-size: 13.5px; color: #475569; }
+</style>
+</head>
+<body>
+<div class="w" id="w"><button id="b" type="button"></button><span class="m" id="m"></span></div>
+<script>
+// Minimal Streamlit component (protocol v1), no outside library. The position is asked for only when the visitor
+// taps the button, or straight away when the browser says they already allowed this site. It is rounded to
+// 0.01° (about 1 km) here, before it leaves the phone, and nothing else is sent.
+(function () {
+  var T = {
+    ar: { btn: "📍 طقس موقعي", again: "📍 حدّث موقعي", wait: "يحدد الموقع...",
+          denied: "لم يُسمح بمعرفة الموقع. اختر مكانك من القائمة، أو اسمح بالموقع من إعدادات المتصفح.",
+          unavailable: "تعذّر تحديد الموقع الآن. اختر مكانك من القائمة.", unsupported: "المتصفح لا يدعم تحديد الموقع. اختر مكانك من القائمة.",
+          ok: "يُستخدم موقعك هنا فقط لاختيار أقرب نقطة تنبؤ، ولا يُحفظ." },
+    en: { btn: "📍 Weather where I am", again: "📍 Update my location", wait: "Finding your location...",
+          denied: "Location was not allowed. Pick your place from the list, or allow location in the browser settings.",
+          unavailable: "Could not get your location now. Pick your place from the list.", unsupported: "This browser cannot share a location. Pick your place from the list.",
+          ok: "Your location is used here only to pick the nearest forecast point, and is not kept." }
+  };
+  var L = T.ar, started = false, located = false, b = document.getElementById("b"), m = document.getElementById("m");
+
+  function send(type, extra) {
+    var msg = { isStreamlitMessage: true, type: type };
+    for (var k in extra) msg[k] = extra[k];
+    window.parent.postMessage(msg, "*");
+  }
+  function height() { send("streamlit:setFrameHeight", { height: Math.ceil(document.getElementById("w").getBoundingClientRect().height) + 8 }); }
+  function value(v) { v.n = Date.now(); send("streamlit:setComponentValue", { value: v, dataType: "json" }); }   // n: a new tap is a new answer
+
+  function ask() {
+    if (!navigator.geolocation) { m.textContent = L.unsupported; height(); value({ status: "unsupported" }); return; }
+    b.disabled = true; m.textContent = L.wait; height();
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      located = true; b.disabled = false; b.textContent = L.again; m.textContent = L.ok; height();
+      value({ status: "ok", lat: Math.round(pos.coords.latitude * 100) / 100, lon: Math.round(pos.coords.longitude * 100) / 100 });
+    }, function (err) {
+      b.disabled = false;
+      var st = err && err.code === 1 ? "denied" : (err && err.code === 3 ? "timeout" : "unavailable");
+      m.textContent = st === "denied" ? L.denied : L.unavailable; height();
+      value({ status: st });
+    }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+  }
+  b.addEventListener("click", ask);
+
+  window.addEventListener("message", function (ev) {
+    var d = ev.data || {};
+    if (d.type !== "streamlit:render") return;
+    var lang = (d.args && d.args.lang) === "en" ? "en" : "ar";
+    L = T[lang];
+    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+    if (!started) {
+      started = true;
+      b.textContent = L.btn;
+      height();
+      // already allowed earlier on this site: no prompt is shown, so fetch straight away
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          navigator.permissions.query({ name: "geolocation" }).then(function (p) { if (p.state === "granted") ask(); }).catch(function () {});
+        }
+      } catch (e) {}
+    } else if (!b.disabled) {
+      b.textContent = located ? L.again : L.btn;
+    }
+  });
+  send("streamlit:componentReady", { apiVersion: 1 });
+})();
+</script>
+</body>
+</html>

@@ -11,6 +11,34 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+import dust as dustlib
+
+FOG_VIS_MIN_CHANCE = 40   # a station's fog visibility counts only when its fog chance reaches the warning floor
+
+
+def visibility_now(first: pd.DataFrame) -> Optional[float]:
+    """Lowest expected visibility (km) over a region's stations this hour, from the forecast only: fog physics
+    ("Fog Vis", m, where fog is likely) and CAMS surface dust (dust.visibility_km). None = over 10 km."""
+    vals = []
+    if "Fog Vis" in first and "Fog Probability" in first:
+        fog = first[(first["Fog Probability"] >= FOG_VIS_MIN_CHANCE) & first["Fog Vis"].notna()]
+        vals += [float(v) / 1000 for v in fog["Fog Vis"]]
+    if "CAMS Dust" in first:
+        vals += [v for v in (dustlib.visibility_km(float(c)) for c in first["CAMS Dust"].dropna()) if v is not None]
+    return round(min(vals), 1) if vals else None
+
+
+def dust_now(df: pd.DataFrame, now: pd.Timestamp, label=None) -> Dict:
+    """Suspended dust this hour (CAMS surface dust, µg/m³): the highest point, its level and the advice."""
+    label = label or (lambda s: s)
+    w = _window(df, now, 1)
+    if w.empty or "CAMS Dust" not in w or w["CAMS Dust"].isna().all():
+        return {}
+    top = w.loc[w["CAMS Dust"].idxmax()]
+    lv = dustlib.level(float(top["CAMS Dust"]))
+    return {"max": float(top["CAMS Dust"]), "at": label(top["Station"]), "level": lv}
+
+
 HAZ_COLS = [
     # column, ar, en, icon, colour
     ("Storm Probability", "عواصف رعدية", "Thunderstorms", "⛈️", "#7c3aed"),
@@ -177,6 +205,7 @@ def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict
             "wind_dir": wdir,
             "haz_now": haz_now,
             "hour": int(pd.Timestamp(part["TS"].min()).hour),
+            "vis": visibility_now(first),
         })
     return sorted(out, key=lambda r: -r["lead_val"])
 

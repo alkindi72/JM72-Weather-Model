@@ -1361,8 +1361,17 @@ def region_cards_html(pulse: List[Dict], lang: str) -> str:
             # the arrow points where the wind blows to (from wind_dir + 180°)
             arrow = (f"<svg class='rgx-ar' viewBox='0 0 24 24' style='transform:rotate({(p['wind_dir'] + 180) % 360:.0f}deg)'>"
                      f"<path d='M12 3l5 9h-3.5v9h-3V12H7z' fill='currentColor'/></svg>")
+        v = p.get("vis")
+        if v is None:
+            vis_txt = "+10 كم" if ar else "10+ km"
+        elif v < 1:
+            vis_txt = f"{max(100, int(round(v * 1000, -2)))} {'م' if ar else 'm'}"
+        else:
+            vis_txt = f"{v:.0f} {'كم' if ar else 'km'}"
+        vis_t = ("الرؤية الآن، أدنى قيمة في المنطقة" if ar else "Visibility now, lowest in the region")
         chips = (f"<span class='rgx-c' title='{_e(dir_txt)}'>{arrow}<bdi>{_e(wind)}</bdi></span>"
-                 + (f"<span class='rgx-c'>💧 <bdi>{p['hum']:.0f}%</bdi></span>" if p.get("hum") is not None else ""))
+                 + (f"<span class='rgx-c'>💧 <bdi>{p['hum']:.0f}%</bdi></span>" if p.get("hum") is not None else "")
+                 + f"<span class='rgx-c{' low' if v is not None and v < 1 else ''}' title='{_e(vis_t)}'>👁️ <bdi>{_e(vis_txt)}</bdi></span>")
         if p.get("lead"):
             when = f" · {_e(p['lead_at'])}" if p.get("lead_at") else ""
             lead = (f"<div class='rgx-hz'><i style='background:{p['lead_col']}'></i>{p['lead_icon']} {_e(p['lead'])} "
@@ -1399,6 +1408,7 @@ def region_cards_html(pulse: List[Dict], lang: str) -> str:
 .rgx-cs{{display:flex;gap:6px;flex-wrap:wrap;margin:9px 0 8px}}
 .rgx-c{{display:inline-flex;align-items:center;gap:3px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.22);
  border-radius:99px;padding:2px 8px;font-size:12px;font-weight:800;backdrop-filter:blur(6px)}}
+.rgx-c.low{{background:#dc2626;border-color:#fecaca;box-shadow:0 0 0 2px rgba(254,202,202,.45);animation:rgxP 1.8s infinite}}
 .rgx-ar{{width:13px;height:13px;display:inline-block}}
 .rgx-hz{{display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:rgba(15,23,42,.30);border-radius:12px;padding:5px 8px;
  font-size:12px;font-weight:800;line-height:1.5;backdrop-filter:blur(6px)}}

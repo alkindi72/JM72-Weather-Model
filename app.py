@@ -1245,11 +1245,14 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                 })
 
     # the raw model answers stay in fetch_live's cache; only the finished table is kept here
-    return ok, (None if ok else live), pd.DataFrame(rows)
+    frame = pd.DataFrame(rows)
+    frame.attrs["built_at"] = (utc_now() + timedelta(hours=4)).strftime("%H:%M")   # UAE time the numbers were computed
+    return ok, (None if ok else live), frame
 
 
 with st.spinner("يجمع 71WM القراءات حسب آخر دورة نموذج..."):
     ok, live, df = build_frame(cycle, base)
+BUILT_AT = df.attrs.get("built_at") or uae_now.strftime("%H:%M")
 df = df.copy()
 if not df.empty:
     _region_of = {
@@ -2049,6 +2052,7 @@ if _PAGE == "control":
     _dec = dashboard_ai.decisions(df, _now1, lang, station_label, _wave_max) if not df.empty else []
     _score, _score_col = dashboard_ai.overall_score(_dec)
     _nat = dashboard_ai.national_now(df, _now1, station_label) if not df.empty else {}
+    _dust = dashboard_ai.dust_now(df, _now1, station_label) if not df.empty else {}
 
     # ---------------- warnings + extended situation ----------------
     st.markdown(f"""<style>
@@ -2080,6 +2084,9 @@ if _PAGE == "control":
 .cc-alert.red:after{{content:'';position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.08) 50%,transparent 70%);animation:ccShine 3.5s infinite}}
 @keyframes ccShine{{from{{transform:translateX(-100%)}}to{{transform:translateX(100%)}}}}
 </style>""", unsafe_allow_html=True)
+    st.markdown(f"<div style='direction:{_dir1};text-align:{_al1};font-size:12.5px;color:#64748b;margin:2px 0 6px'>"
+                f"🕒 {tr(f'آخر تحديث للأرقام: {BUILT_AT} بتوقيت الإمارات', f'Numbers last updated {BUILT_AT} UAE time')}</div>",
+                unsafe_allow_html=True)
     if alerts:
         _box = "red" if max(w_["level"] for w_ in warn_cards) >= 2 else "amber"
         st.markdown(f"<div class='cc-alert {_box}'><div class='hd'><span class='cc-ping'></span>⚠️ {tr('التحذيرات النشطة', 'Active warnings')} "
@@ -2156,16 +2163,26 @@ if _PAGE == "control":
             ("💧", tr("متوسط الرطوبة", "Mean humidity"), f"{_nat['hum']:.0f}%" if not math.isnan(_nat["hum"]) else "—",
              tr("على مستوى الدولة", "nationwide")),
         ]
+        if _dust:
+            stats.append(("😷", tr("الغبار العالق الآن", "Suspended dust now"), dustlib.level_name(_dust["level"], lang),
+                          tr(f"أعلى تركيز {_dust['max']:.0f} ميكروغرام/م³ في {_dust['at']}",
+                             f"highest {_dust['max']:.0f} µg/m³ at {_dust['at']}")))
         st.markdown(f"""<style>
-.np{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;direction:{_dir1};text-align:{_al1};margin:14px 0 4px}}
-@media(max-width:640px){{.np{{grid-template-columns:repeat(2,1fr);gap:8px}}}}
+.np{{display:grid;grid-template-columns:repeat({len(stats)},1fr);gap:10px;direction:{_dir1};text-align:{_al1};margin:14px 0 4px}}
+@media(max-width:640px){{.np{{grid-template-columns:repeat(2,1fr);gap:8px}}.npc.aq{{grid-column:1/-1}}}}
+.npc.aq{{border-color:var(--aq);background:color-mix(in srgb,var(--aq) 7%,#fff)}}.npc.aq .v{{color:var(--aq) !important}}
+.npc .a{{font-size:12px;color:#475569 !important;margin-top:3px;line-height:1.5}}
 .npc{{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:10px 12px;box-shadow:0 8px 20px rgba(15,23,42,.05);animation:dcIn .6s ease both}}
 .npc .i{{font-size:20px}}.npc .k{{font-size:12px;color:#64748b !important;font-weight:700}}.npc .v{{font-size:22px;font-weight:900;color:#0f172a !important}}
 .npc .s{{font-size:11.5px;color:#0284c7 !important;font-weight:700}}
 @keyframes dcIn{{from{{opacity:0;transform:translateY(14px)}}to{{opacity:1;transform:none}}}}
 </style><div class='np'>""" + "".join(
-            f"<div class='npc' style='animation-delay:{i * .06:.2f}s'><span class='i'>{ic}</span><div class='k'>{_e1(k_)}</div>"
-            f"<div class='v'><bdi>{_e1(v_)}</bdi></div><div class='s'>{_e1(sub_)}</div></div>" for i, (ic, k_, v_, sub_) in enumerate(stats))
+            (f"<div class='npc aq' style='animation-delay:{i * .06:.2f}s;--aq:{dustlib.level_color(_dust['level'])}'>"
+             if ic == "😷" else f"<div class='npc' style='animation-delay:{i * .06:.2f}s'>")
+            + f"<span class='i'>{ic}</span><div class='k'>{_e1(k_)}</div>"
+            f"<div class='v'><bdi>{_e1(v_)}</bdi></div><div class='s'>{_e1(sub_)}</div>"
+            + (f"<div class='a'>{_e1(dustlib.advice(_dust['level'], lang))}</div>" if ic == "😷" and _dust["level"] > 0 else "")
+            + "</div>" for i, (ic, k_, v_, sub_) in enumerate(stats))
             + "</div>", unsafe_allow_html=True)
 
     pulse = dashboard_ai.sector_pulse(df, _now1, lang, SECTOR_EN) if not df.empty else []

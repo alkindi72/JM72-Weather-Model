@@ -175,12 +175,6 @@ st.markdown(
     .bl-table td.bl-reg { font-size: 16.5px !important; border-bottom: 1px dashed #e2e8f0; padding-bottom: 6px; margin-bottom: 3px; white-space: normal; }
     .bl-table td.bl-reg::before { content: none; }
   }
-  /* phones: the 3D relief map's frame follows the screen instead of the desktop height */
-  @media (max-width: 640px) {
-    div[data-testid="stElementContainer"]:has(.topo-mark) + div[data-testid="stElementContainer"] iframe,
-    div.element-container:has(.topo-mark) + div.element-container iframe { height: 470px !important; }
-  }
-  div[data-testid="stElementContainer"]:has(.topo-mark), div.element-container:has(.topo-mark) { display: none; }
   .t-hi { color: #b91c1c !important; font-weight: 800; }
   .t-lo { color: #1d4ed8 !important; font-weight: 800; }
   .bl-warn { margin-top: 12px; background: #fff7ed; border: 1px solid #fdba74; border-radius: 14px; padding: 10px 14px; }
@@ -2257,19 +2251,6 @@ if _PAGE == "control":
 </style><div class='scg'>{''.join(sea_cards)}</div>""" + (f"<div style='direction:{_dir1};text-align:{_al1};color:#475569;font-size:14px;margin-top:8px'>🧭 {wind_note}</div>" if wind_note else ""),
                     unsafe_allow_html=True)
         st.caption(tr("أعلى ارتفاع موج متوقع خلال 24 ساعة.", "Highest expected wave height in the next 24 hours."))
-
-    # ---------------- 3D data city ----------------
-    twin = dashboard_ai.twin_payload(df, _now1, station_label) if not df.empty else {"times": [], "stations": []}
-    if twin["stations"]:
-        st.markdown(f"<div class='sec-title'>🏙️ {tr('خريطة الإمارات التضاريسية ثلاثية الأبعاد', 'UAE 3D relief map')}</div>",
-                    unsafe_allow_html=True)
-        places = [("أبوظبي" if _ar1 else "Abu Dhabi", 24.45, 54.38), ("دبي" if _ar1 else "Dubai", 25.20, 55.27),
-                  ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94), ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33),
-                  ("العين" if _ar1 else "Al Ain", 24.21, 55.74), ("ليوا" if _ar1 else "Liwa", 23.13, 53.77),
-                  ("الرويس" if _ar1 else "Ruwais", 24.11, 52.73)]
-        st.markdown("<div class='topo-mark'></div>", unsafe_allow_html=True)
-        components.html(home_views.topo3d(twin, dashboard_ai.UAE_OUTLINE, lang), height=780)
-        st.caption(tr("حدود الدولة في المجسّم تقريبية لأغراض العرض فقط.", "The outline is approximate, for display only."))
 
     AI_CTX["home"] = (f"مؤشر الملاءمة {_score}/100. " + " ".join(f"{d_['title']}: {dashboard_ai.LEVELS[d_['level']][0]} — {d_['text']}" for d_ in _dec))
 

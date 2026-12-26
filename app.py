@@ -2093,7 +2093,7 @@ if _PAGE == "control":
                     + "".join(warnings_ai.card_html(w_, lang) for w_ in warn_cards) + "</div>", unsafe_allow_html=True)
     else:
         st.markdown(f"<div class='cc-alert ok'><div class='hd' style='font-size:15px'><span class='cc-ping'></span>"
-                    f"{tr('لا تحذيرات ضمن مهلة النشر (12 ساعة للبحر، و6 ساعات للغبار والرياح والمطر، و3 ساعات للعواصف والضباب).', 'No warnings inside the lead window (12 h for sea; 6 h for dust, wind and rain; 3 h for storms and fog).')}</div></div>",
+                    f"{tr('لا توجد تحذيرات سارية حالياً.', 'No warnings in force right now.')}</div></div>",
                     unsafe_allow_html=True)
 
     # ---------------- weather where the visitor is: now + next 6 hours (here_weather.py) ----------------
@@ -2162,26 +2162,21 @@ if _PAGE == "control":
             ("💧", tr("متوسط الرطوبة", "Mean humidity"), f"{_nat['hum']:.0f}%" if not math.isnan(_nat["hum"]) else "—",
              tr("على مستوى الدولة", "nationwide")),
         ]
-        _n_pts, _n_mod = _nat["stations"], _nat["models"]
-        _np_ft = tr(f"تنبؤ 71WM لهذه الساعة من {_n_pts} نقطة تنبؤ ودمج {_n_mod} نماذج عددية.",
-                    f"71WM forecast for this hour: {_n_pts} forecast points, {_n_mod} blended numerical models.")
         st.markdown(f"""<style>
 .np{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;direction:{_dir1};text-align:{_al1};margin:14px 0 4px}}
 @media(max-width:640px){{.np{{grid-template-columns:repeat(2,1fr);gap:8px}}}}
 .npc{{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:10px 12px;box-shadow:0 8px 20px rgba(15,23,42,.05);animation:dcIn .6s ease both}}
 .npc .i{{font-size:20px}}.npc .k{{font-size:12px;color:#64748b !important;font-weight:700}}.npc .v{{font-size:22px;font-weight:900;color:#0f172a !important}}
 .npc .s{{font-size:11.5px;color:#0284c7 !important;font-weight:700}}
-.np-ft{{direction:{_dir1};text-align:{_al1};font-size:12px;color:#64748b !important;margin:0 0 6px}}
 @keyframes dcIn{{from{{opacity:0;transform:translateY(14px)}}to{{opacity:1;transform:none}}}}
 </style><div class='np'>""" + "".join(
             f"<div class='npc' style='animation-delay:{i * .06:.2f}s'><span class='i'>{ic}</span><div class='k'>{_e1(k_)}</div>"
             f"<div class='v'><bdi>{_e1(v_)}</bdi></div><div class='s'>{_e1(sub_)}</div></div>" for i, (ic, k_, v_, sub_) in enumerate(stats))
-            + f"</div><div class='np-ft'>📡 {_e1(_np_ft)}</div>", unsafe_allow_html=True)
+            + "</div>", unsafe_allow_html=True)
 
     pulse = dashboard_ai.sector_pulse(df, _now1, lang, SECTOR_EN) if not df.empty else []
     if pulse:
-        st.markdown(f"<div class='sec-title'>🌡️ {tr('أجواء المناطق الآن', 'Regions right now')}</div>"
-                    f"<div class='sec-sub'>{tr('الحرارة الآن وموقعها بين صغرى وعظمى الساعات الـ24 القادمة، والرياح والرطوبة، وأبرز ظاهرة متوقعة في كل منطقة مع وقت ذروتها.', 'Temperature now and where it sits between the next 24 hours low and high, wind and humidity, and the main expected hazard in each region with its peak time.')}</div>",
+        st.markdown(f"<div class='sec-title'>🌡️ {tr('أجواء المناطق الآن', 'Regions right now')}</div>",
                     unsafe_allow_html=True)
         st.markdown(home_views.region_cards_html(pulse, lang), unsafe_allow_html=True)
     elif df.empty:
@@ -2189,8 +2184,7 @@ if _PAGE == "control":
 
     # ---------------- decision cards ----------------
     if _dec:
-        st.markdown(f"<div class='sec-title'>🎯 {tr('ماذا يعني الطقس لك خلال 12 ساعة؟', 'What does the weather mean for you in the next 12 hours?')}</div>"
-                    f"<div class='sec-sub'>{tr('يحوّل الذكاء الاصطناعي أرقام النماذج إلى قرارات يومية مباشرة.', 'The AI turns model numbers into direct everyday decisions.')}</div>",
+        st.markdown(f"<div class='sec-title'>🎯 {tr('ماذا يعني الطقس لك خلال 12 ساعة؟', 'What does the weather mean for you in the next 12 hours?')}</div>",
                     unsafe_allow_html=True)
         cards = []
         for i, d_ in enumerate(_dec):
@@ -2267,8 +2261,7 @@ if _PAGE == "control":
     # ---------------- 3D data city ----------------
     twin = dashboard_ai.twin_payload(df, _now1, station_label) if not df.empty else {"times": [], "stations": []}
     if twin["stations"]:
-        st.markdown(f"<div class='sec-title'>🏙️ {tr('خريطة الإمارات التضاريسية ثلاثية الأبعاد', 'UAE 3D relief map')}</div>"
-                    f"<div class='sec-sub'>{tr('تضاريس الدولة الحقيقية من بيانات الارتفاع: جبال الحجر وجبل حفيت والكثبان والسهول والسواحل، وفوقها طبقات الطقس مع خطوط تساوي القيم. مرّر المؤشر على أي محطة، وانقر لتثبيتها.', 'The real terrain from elevation data, the Hajar, Jebel Hafeet, dunes, plains and coasts, with the weather layers draped on top. Hover any station; click to pin it.')}</div>",
+        st.markdown(f"<div class='sec-title'>🏙️ {tr('خريطة الإمارات التضاريسية ثلاثية الأبعاد', 'UAE 3D relief map')}</div>",
                     unsafe_allow_html=True)
         places = [("أبوظبي" if _ar1 else "Abu Dhabi", 24.45, 54.38), ("دبي" if _ar1 else "Dubai", 25.20, 55.27),
                   ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94), ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33),

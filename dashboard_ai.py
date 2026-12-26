@@ -13,15 +13,58 @@ import pandas as pd
 
 import dust as dustlib
 
-FOG_VIS_MIN_CHANCE = 40   # a station's fog visibility counts only when its fog chance reaches the warning floor
+# Index column -> its observation-calibrated chance (calibration.json through terrain_ai). The warnings are issued
+# on the calibrated chance (warnings_ai.chance_of), so everything the home page shows uses it too; where a hazard
+# has no calibration in use the index itself stands in, exactly as warnings_ai.chance_of does.
+CAL_COLS = {"Storm Probability": "Storm Real", "Fog Probability": "Fog Real", "Drizzle Prob": "Rain Real",
+            "Shamal Index": "Dust Real", "AlKous Prob": "Kous Real"}
+KIND_OF = {"Storm Probability": "storm", "Fog Probability": "fog", "Drizzle Prob": "rain", "Shamal Index": "dust"}
+
+
+def calibrated_view(df: pd.DataFrame) -> pd.DataFrame:
+    """Copy of the table with each hazard index replaced by its calibrated chance where one exists.
+    For display only: the warnings and the published feed keep working on the raw table."""
+    if df is None or df.empty:
+        return df
+    out = df.copy()
+    for raw, cal in CAL_COLS.items():
+        if raw in out and cal in out:
+            out[raw] = pd.to_numeric(out[cal], errors="coerce").fillna(out[raw])
+    return out
+
+
+def issue_line(kind: str) -> float:
+    import warnings_ai                    # lazy: the warnings module's own issue line per type
+    return warnings_ai.min_chance_for(kind)
+
+
+def header_risk(now_cal: pd.DataFrame) -> Tuple[int, int]:
+    """(chance %, level) for the header chip from the calibrated table at this hour.
+    level 0 = stable (no hazard above its warning issue line), 1 = watch, 2 = critical (also >= 70%)."""
+    if now_cal is None or now_cal.empty:
+        return 0, 0
+    risk, level = 0.0, 0
+    for col, kind in KIND_OF.items():
+        if col not in now_cal or now_cal[col].isna().all():
+            continue
+        v = float(now_cal[col].max())
+        risk = max(risk, v)
+        if v > issue_line(kind):
+            level = max(level, 2 if v >= 70 else 1)
+    return int(round(min(risk, 100))), level
+
+
+def fog_vis_line() -> float:
+    return issue_line("fog")
 
 
 def visibility_now(first: pd.DataFrame) -> Optional[float]:
     """Lowest expected visibility (km) over a region's stations this hour, from the forecast only: fog physics
-    ("Fog Vis", m, where fog is likely) and CAMS surface dust (dust.visibility_km). None = over 10 km."""
+    ("Fog Vis", m) where the calibrated fog chance is above the fog warning's issue line (pass the calibrated
+    table), and CAMS surface dust (dust.visibility_km). None = over 10 km."""
     vals = []
     if "Fog Vis" in first and "Fog Probability" in first:
-        fog = first[(first["Fog Probability"] >= FOG_VIS_MIN_CHANCE) & first["Fog Vis"].notna()]
+        fog = first[(first["Fog Probability"] > fog_vis_line()) & first["Fog Vis"].notna()]
         vals += [float(v) / 1000 for v in fog["Fog Vis"]]
     if "CAMS Dust" in first:
         vals += [v for v in (dustlib.visibility_km(float(c)) for c in first["CAMS Dust"].dropna()) if v is not None]

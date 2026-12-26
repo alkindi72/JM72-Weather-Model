@@ -1404,14 +1404,18 @@ df = accurate_rain_layer(df)
 
 
 now_df = df[df["Time"] == timeline_str[0]] if not df.empty else pd.DataFrame()
-risk = 0 if now_df.empty else int(np.clip(max(safe_max(now_df["Storm Probability"]), safe_max(now_df["Fog Probability"]), safe_max(now_df["Shamal Index"]) * 0.7, safe_max(now_df["Drizzle Prob"]) * 0.8), 0, 100))
-status_ar = "حرج" if risk >= 88 else ("مراقب" if risk >= 55 else "مستقر")
-status_en = "Critical" if risk >= 88 else ("Watch" if risk >= 55 else "Stable")
+# What the page shows uses the same calibrated chances the warnings are issued on (dashboard_ai.calibrated_view),
+# so the header, the cards and the warnings agree. The raw index table (df) still feeds the warnings and the feed.
+df_cal = dashboard_ai.calibrated_view(df)
+now_cal = df_cal[df_cal["Time"] == timeline_str[0]] if not df_cal.empty else pd.DataFrame()
+risk, _risk_lv = dashboard_ai.header_risk(now_cal)
+status_ar = ("مستقر", "مراقب", "حرج")[_risk_lv]
+status_en = ("Stable", "Watch", "Critical")[_risk_lv]
 choice = st.radio("Language", ["العربية", "English"], horizontal=True, key="lang_choice", label_visibility="collapsed")
 st.session_state.lang = "ar" if choice == "العربية" else "en"
 lang = st.session_state.lang
 status = status_ar if lang == "ar" else status_en
-risk_color = "#DC2626" if risk >= 88 else ("#D97706" if risk >= 55 else "#166534")
+risk_color = ("#166534", "#D97706", "#DC2626")[_risk_lv]
 side = "rtl" if lang == "ar" else "ltr"
 align = "right" if lang == "ar" else "left"
 st.markdown(
@@ -1464,10 +1468,10 @@ if not ok:
 
 c1, c2, c3, c4, c5 = st.columns(5)
 cards = [
-    (tr("أمطار رعدية", "Thunderstorm rain"), safe_max(now_df["Storm Probability"]) if not now_df.empty else 0, "%"),
-    (tr("ضباب", "Fog"), safe_max(now_df["Fog Probability"]) if not now_df.empty else 0, "%"),
-    (tr("كوس / رذاذ", "Al-Kous / drizzle"), max(safe_max(now_df["AlKous Prob"]) if not now_df.empty else 0, safe_max(now_df["Drizzle Prob"]) if not now_df.empty else 0), "%"),
-    (tr("غبار الشمال", "Shamal dust"), safe_max(now_df["Shamal Index"]) if not now_df.empty else 0, "%"),
+    (tr("أمطار رعدية", "Thunderstorm rain"), safe_max(now_cal["Storm Probability"]) if not now_cal.empty else 0, "%"),
+    (tr("ضباب", "Fog"), safe_max(now_cal["Fog Probability"]) if not now_cal.empty else 0, "%"),
+    (tr("كوس / رذاذ", "Al-Kous / drizzle"), max(safe_max(now_cal["AlKous Prob"]) if not now_cal.empty else 0, safe_max(now_cal["Drizzle Prob"]) if not now_cal.empty else 0), "%"),
+    (tr("غبار الشمال", "Shamal dust"), safe_max(now_cal["Shamal Index"]) if not now_cal.empty else 0, "%"),
     (tr("أقصى إحساس", "Peak feels-like"), safe_max(now_df["Apparent Temp"]) if not now_df.empty else 0, "°C"),
 ]
 for col, (title, value, unit) in zip((c1, c2, c3, c4, c5), cards):
@@ -1996,11 +2000,15 @@ def here_point_forecast(lat: float, lon: float, kind: str, near: str, hours: int
         out["d"].append(round((math.degrees(math.atan2(sum(math.sin(math.radians(p_["wind_dir"])) for p_ in probs),
                                                        sum(math.cos(math.radians(p_["wind_dir"])) for p_ in probs))) + 360) % 360))
         out["h"].append(round(avg("rh")))
-        out["storm"].append(round(sum(ec) / len(ec) if ec else avg("storm")))
-        out["rain"].append(round(sum(ic) / len(ic) if ic else avg("drizzle")))
-        out["fog"].append(round(avg("fog")))
-        out["dust"].append(round(avg("shamal")))
-        out["kous"].append(round(avg("alkous")))
+        # calibrated chance where calibration.json has one (same as the site table and the warnings), else the index
+        def cal_or(key, raw):
+            v_ = [p_["real"][key] for p_ in probs if (p_.get("real") or {}).get(key) is not None]
+            return round(float(np.mean(v_))) if v_ else round(raw)
+        out["storm"].append(cal_or("storm", sum(ec) / len(ec) if ec else avg("storm")))
+        out["rain"].append(cal_or("rain", sum(ic) / len(ic) if ic else avg("drizzle")))
+        out["fog"].append(cal_or("fog", avg("fog")))
+        out["dust"].append(cal_or("dust", avg("shamal")))
+        out["kous"].append(cal_or("kous", avg("alkous")))
     out["times"] = [t.strftime("%H:00") for t in times]
     out["iso"] = [t.strftime("%Y-%m-%dT%H:00:00") for t in times]
     out["models"] = len(per_model)
@@ -2049,7 +2057,7 @@ if _PAGE == "control":
     _now1 = pd.Timestamp(uae_now).floor("h")
     _sea_df = fetch_wave_points()
     _wave_max = float(_sea_df["Wave"].max()) if not _sea_df.empty else None
-    _dec = dashboard_ai.decisions(df, _now1, lang, station_label, _wave_max) if not df.empty else []
+    _dec = dashboard_ai.decisions(df_cal, _now1, lang, station_label, _wave_max) if not df.empty else []
     _score, _score_col = dashboard_ai.overall_score(_dec)
     _nat = dashboard_ai.national_now(df, _now1, station_label) if not df.empty else {}
     _dust = dashboard_ai.dust_now(df, _now1, station_label) if not df.empty else {}
@@ -2111,7 +2119,7 @@ if _PAGE == "control":
             _near, _near_km = here_weather._nearest_station(df, *_pos)
             _kind = (STATIONS.get(_near) or {}).get("type", "Inland") if _near else "Inland"
             _hd = here_data(_pos[0], _pos[1], _kind, _near or "") if _near and _near_km <= here_weather.MAX_KM else {}
-            _hp = here_weather.point_payload(df, _now1, _pos[0], _pos[1], lang, station_label, obs=fetch_metar_now(),
+            _hp = here_weather.point_payload(df_cal, _now1, _pos[0], _pos[1], lang, station_label, obs=fetch_metar_now(),
                                              stations=STATIONS, point=_hd.get("point"), sat=_hd.get("sat"))
             if _hp:
                 _hsec = here_weather.warning_sector(_pos[0], _pos[1], SECTOR_MAP, STATIONS)
@@ -2121,7 +2129,7 @@ if _PAGE == "control":
                 st.info(tr("لا توجد نقطة تنبؤ لـ 71WM قريبة من موقعك.", "No 71WM forecast point is near your location."))
 
     if not df.empty and "Storm Probability" in df.columns:
-        long_window = df[df["Time"].isin(timeline_str[:48])]
+        long_window = df_cal[df_cal["Time"].isin(timeline_str[:48])]
         storm_max = safe_max(long_window["Storm Probability"])
         shamal_max = safe_max(long_window["Shamal Index"])
         rain_max = safe_max(long_window["Drizzle Prob"])
@@ -2185,7 +2193,7 @@ if _PAGE == "control":
             + "</div>" for i, (ic, k_, v_, sub_) in enumerate(stats))
             + "</div>", unsafe_allow_html=True)
 
-    pulse = dashboard_ai.sector_pulse(df, _now1, lang, SECTOR_EN) if not df.empty else []
+    pulse = dashboard_ai.sector_pulse(df_cal, _now1, lang, SECTOR_EN) if not df.empty else []
     if pulse:
         st.markdown(f"<div class='sec-title'>🌡️ {tr('أجواء المناطق الآن', 'Regions right now')}</div>",
                     unsafe_allow_html=True)

@@ -140,7 +140,7 @@ def ribbon(df: pd.DataFrame, now: pd.Timestamp, hours: int = 48) -> Tuple[List[p
 
 
 def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict[str, str]) -> List[Dict]:
-    """Per sector: temperature now, 24 h range, hourly sparkline, and the lead hazard."""
+    """Per sector: temperature now, 24 h range, hourly sparkline, wind now, and the lead hazard with its peak time."""
     w = _window(df, now, 24)
     if w.empty or "Sector" not in w:
         return []
@@ -153,6 +153,16 @@ def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict
         haz = {c: float(part[c].max()) for c, *_ in HAZ_COLS if c in part}
         lead_c = max(haz, key=haz.get) if haz else None
         lead = next((h for h in HAZ_COLS if h[0] == lead_c), None)
+        lead_at = None
+        if lead_c and haz[lead_c] >= 25:
+            peak_ts = pd.Timestamp(part.loc[part[lead_c].idxmax(), "TS"])
+            lead_at = ("الآن" if lang == "ar" else "now") if peak_ts <= now.floor("h") else _when(peak_ts, now, lang)
+        haz_now = {c: float(first[c].max()) for c, *_ in HAZ_COLS if c in first}
+        if "Wind Dir" in first and first["Wind Dir"].notna().any():
+            rad = np.radians(first["Wind Dir"].dropna())
+            wdir = float(np.degrees(np.arctan2(np.sin(rad).mean(), np.cos(rad).mean())) % 360)
+        else:
+            wdir = None
         out.append({
             "sector": sector if lang == "ar" else sector_en.get(sector, sector),
             "now": float(first["Temperature"].mean()), "feels": float(first["Apparent Temp"].mean()),
@@ -162,6 +172,11 @@ def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict
             "lead_icon": lead[3] if lead and haz[lead_c] >= 25 else "✅",
             "lead_val": haz.get(lead_c, 0.0) if lead_c else 0.0,
             "lead_col": lead[4] if lead else "#16a34a",
+            "lead_at": lead_at,
+            "gust": float(first["Gust"].max()) if "Gust" in first else None,
+            "wind_dir": wdir,
+            "haz_now": haz_now,
+            "hour": int(pd.Timestamp(part["TS"].min()).hour),
         })
     return sorted(out, key=lambda r: -r["lead_val"])
 

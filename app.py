@@ -142,6 +142,7 @@ st.markdown(
   div[data-testid="stTabs"] [data-baseweb="tab-highlight"], div[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
   .sec-title { display: flex; align-items: center; gap: 10px; font-size: 28px !important; font-weight: 800; color: #102a43 !important; margin: 10px 0 2px; }
   .sec-title span { font-size: 28px !important; }
+  @media (max-width: 640px) { .sec-title, .sec-title span { font-size: 21px !important; } .sec-sub { font-size: 14.5px !important; } }
   .sec-sub { color: #475569 !important; font-size: 16px !important; margin-bottom: 14px; }
   .sec-mini { font-size: 20px !important; font-weight: 800; color: #102a43 !important; margin: 22px 0 8px; padding-inline-start: 10px; border-inline-start: 4px solid #d4af37; }
   .bl-day { background: #ffffff; border: 1px solid rgba(16,42,67,.14); border-radius: 18px; padding: 18px 20px; margin: 8px 0 14px; box-shadow: 0 10px 26px rgba(16,42,67,.07); }
@@ -2054,10 +2055,6 @@ if _PAGE == "control":
     _dec = dashboard_ai.decisions(df, _now1, lang, station_label, _wave_max) if not df.empty else []
     _score, _score_col = dashboard_ai.overall_score(_dec)
     _nat = dashboard_ai.national_now(df, _now1, station_label) if not df.empty else {}
-    try:
-        _brief = forecast_ai.brief(df, _now1, lang) if not df.empty else None
-    except Exception:
-        _brief = None
 
     # ---------------- warnings + extended situation ----------------
     st.markdown(f"""<style>
@@ -2156,50 +2153,39 @@ if _PAGE == "control":
                             f"<p>{body}</p><div class='nt'>{tr('تقدير آلي من 71WM. التحذيرات الرسمية يصدرها المركز الوطني للأرصاد.', 'Automated 71WM estimate. Official warnings are issued by the National Center of Meteorology.')}</div></div>",
                             unsafe_allow_html=True)
 
-    # ---------------- living sky (cinematic, data-driven hero) ----------------
-    _cities = dashboard_ai.city_payload(df, _now1, lang, station_label, obs=fetch_metar_now()) if not df.empty else {"cities": []}
-    head = _brief["headline"] if _brief else ""
-    if _cities["cities"]:
-        components.html(home_views.living_sky(_cities, lang, _score, head, photos=load_landmark_photos()), height=660)
-    else:
-        st.warning(tr("بيانات التنبؤ غير متاحة الآن.", "Forecast data is unavailable right now."))
-
-    # national pulse strip + AI five-day read
+    # ---------------- the country now: national extremes + region cards ----------------
     if _nat:
         stats = [
             ("🔥", tr("أعلى حرارة الآن", "Highest now"), f"{_nat['tmax']:.0f}°", _nat["tmax_at"]),
             ("❄️", tr("أدنى حرارة الآن", "Lowest now"), f"{_nat['tmin']:.0f}°", _nat["tmin_at"]),
             ("💨", tr("أقوى هبة", "Strongest gust"), f"{_nat['gust']:.0f} {tr('كم/س', 'km/h')}", _nat["gust_at"]),
-            ("💧", tr("متوسط الرطوبة", "Mean humidity"), f"{_nat['hum']:.0f}%" if not math.isnan(_nat["hum"]) else "—", ""),
-            ("📡", tr("نقاط التنبؤ", "Forecast points"), str(_nat["stations"]), tr("على كامل الدولة", "nationwide")),
-            ("🧠", tr("نماذج مدمجة", "Blended models"), str(_nat["models"]), tr(f"تعلم آلي {_nat['learned']:.0f}٪", f"ML {_nat['learned']:.0f}%")),
+            ("💧", tr("متوسط الرطوبة", "Mean humidity"), f"{_nat['hum']:.0f}%" if not math.isnan(_nat["hum"]) else "—",
+             tr("على مستوى الدولة", "nationwide")),
         ]
-        bul = (_brief["bullets"][:3] if _brief else [])
-        conf_lv = _brief["conf_level"] if _brief else 0
+        _n_pts, _n_mod = _nat["stations"], _nat["models"]
+        _np_ft = tr(f"تنبؤ 71WM لهذه الساعة من {_n_pts} نقطة تنبؤ ودمج {_n_mod} نماذج عددية.",
+                    f"71WM forecast for this hour: {_n_pts} forecast points, {_n_mod} blended numerical models.")
         st.markdown(f"""<style>
-.np{{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;direction:{_dir1};text-align:{_al1};margin:14px 0 10px}}
-@media(max-width:1000px){{.np{{grid-template-columns:repeat(3,1fr)}}}}@media(max-width:600px){{.np{{grid-template-columns:repeat(2,1fr)}}}}
+.np{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;direction:{_dir1};text-align:{_al1};margin:14px 0 4px}}
+@media(max-width:640px){{.np{{grid-template-columns:repeat(2,1fr);gap:8px}}}}
 .npc{{background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:10px 12px;box-shadow:0 8px 20px rgba(15,23,42,.05);animation:dcIn .6s ease both}}
 .npc .i{{font-size:20px}}.npc .k{{font-size:12px;color:#64748b !important;font-weight:700}}.npc .v{{font-size:22px;font-weight:900;color:#0f172a !important}}
 .npc .s{{font-size:11.5px;color:#0284c7 !important;font-weight:700}}
-.ab{{direction:{_dir1};text-align:{_al1};background:linear-gradient(120deg,#0f172a,#1e1b4b);border-radius:22px;padding:16px 20px;margin-bottom:12px;
- box-shadow:0 16px 36px rgba(15,23,42,.25);position:relative;overflow:hidden}}
-.ab:before{{content:'';position:absolute;width:300px;height:300px;border-radius:50%;top:-150px;{'left' if _ar1 else 'right'}:-80px;
- background:conic-gradient(#22d3ee,#a855f7,#22d3ee);filter:blur(70px);opacity:.35;animation:abR 10s linear infinite}}
-@keyframes abR{{to{{transform:rotate(360deg)}}}}
-.ab *{{color:#e2e8f0 !important;position:relative}}.ab .t{{font-size:13px;font-weight:800;color:#a5b4fc !important}}
-.ab .h{{font-size:18px;font-weight:900;margin:4px 0 6px;color:#fff !important}}.ab li{{font-size:14.5px;line-height:1.75;margin:3px 0}}
-.ab .cf{{font-size:12.5px;color:#94a3b8 !important;margin-top:6px}}
+.np-ft{{direction:{_dir1};text-align:{_al1};font-size:12px;color:#64748b !important;margin:0 0 6px}}
 @keyframes dcIn{{from{{opacity:0;transform:translateY(14px)}}to{{opacity:1;transform:none}}}}
 </style><div class='np'>""" + "".join(
             f"<div class='npc' style='animation-delay:{i * .06:.2f}s'><span class='i'>{ic}</span><div class='k'>{_e1(k_)}</div>"
             f"<div class='v'><bdi>{_e1(v_)}</bdi></div><div class='s'>{_e1(sub_)}</div></div>" for i, (ic, k_, v_, sub_) in enumerate(stats))
-            + "</div>" + (f"<div class='ab'><div class='t'>🧠 {tr('قراءة الذكاء الاصطناعي للأيام الخمسة', 'AI read of the next five days')}</div>"
-                          f"<div class='h'>{_e1(head)}</div><ul style='margin:0;padding-inline-start:1.2rem'>"
-                          + "".join(f"<li>{_e1(b_)}</li>" for b_ in bul)
-                          + f"</ul><div class='cf'>{tr('ثقة التنبؤ', 'Forecast confidence')}: {_e1(_brief['conf_label'])} "
-                          + "●" * (conf_lv + 1) + "○" * (2 - conf_lv) + "</div></div>" if _brief else ""),
-            unsafe_allow_html=True)
+            + f"</div><div class='np-ft'>📡 {_e1(_np_ft)}</div>", unsafe_allow_html=True)
+
+    pulse = dashboard_ai.sector_pulse(df, _now1, lang, SECTOR_EN) if not df.empty else []
+    if pulse:
+        st.markdown(f"<div class='sec-title'>🌡️ {tr('أجواء المناطق الآن', 'Regions right now')}</div>"
+                    f"<div class='sec-sub'>{tr('الحرارة الآن وموقعها بين صغرى وعظمى الساعات الـ24 القادمة، والرياح والرطوبة، وأبرز ظاهرة متوقعة في كل منطقة مع وقت ذروتها.', 'Temperature now and where it sits between the next 24 hours low and high, wind and humidity, and the main expected hazard in each region with its peak time.')}</div>",
+                    unsafe_allow_html=True)
+        st.markdown(home_views.region_cards_html(pulse, lang), unsafe_allow_html=True)
+    elif df.empty:
+        st.warning(tr("بيانات التنبؤ غير متاحة الآن.", "Forecast data is unavailable right now."))
 
     # ---------------- decision cards ----------------
     if _dec:
@@ -2234,87 +2220,6 @@ if _PAGE == "control":
 @keyframes gw{{from{{transform:scaleX(0)}}}}
 .dt{{font-size:13.5px;line-height:1.7;color:#475569 !important}}
 </style><div class='dcg'>{''.join(cards)}</div>""", unsafe_allow_html=True)
-
-    # ---------------- 3D data city ----------------
-    twin = dashboard_ai.twin_payload(df, _now1, station_label) if not df.empty else {"times": [], "stations": []}
-    if twin["stations"]:
-        st.markdown(f"<div class='sec-title'>🏙️ {tr('خريطة الإمارات التضاريسية ثلاثية الأبعاد', 'UAE 3D relief map')}</div>"
-                    f"<div class='sec-sub'>{tr('تضاريس الدولة الحقيقية من بيانات الارتفاع: جبال الحجر وجبل حفيت والكثبان والسهول والسواحل، وفوقها طبقات الطقس مع خطوط تساوي القيم. مرّر المؤشر على أي محطة، وانقر لتثبيتها.', 'The real terrain from elevation data, the Hajar, Jebel Hafeet, dunes, plains and coasts, with the weather layers draped on top. Hover any station; click to pin it.')}</div>",
-                    unsafe_allow_html=True)
-        places = [("أبوظبي" if _ar1 else "Abu Dhabi", 24.45, 54.38), ("دبي" if _ar1 else "Dubai", 25.20, 55.27),
-                  ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94), ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33),
-                  ("العين" if _ar1 else "Al Ain", 24.21, 55.74), ("ليوا" if _ar1 else "Liwa", 23.13, 53.77),
-                  ("الرويس" if _ar1 else "Ruwais", 24.11, 52.73)]
-        st.markdown("<div class='topo-mark'></div>", unsafe_allow_html=True)
-        components.html(home_views.topo3d(twin, dashboard_ai.UAE_OUTLINE, lang), height=780)
-        st.caption(tr("حدود الدولة في المجسّم تقريبية لأغراض العرض فقط.", "The outline is approximate, for display only."))
-
-    # ---------------- 48-hour hazard ribbon ----------------
-    r_times, r_vals = dashboard_ai.ribbon(df, _now1, 48) if not df.empty else ([], {})
-    if r_times:
-        st.markdown(f"<div class='sec-title'>⏱️ {tr('الشريط الزمني للمخاطر: 48 ساعة', 'Hazard timeline: 48 hours')}</div>"
-                    f"<div class='sec-sub'>{tr('كل خلية ساعة واحدة، وشدة اللون أعلى قيمة على مستوى الدولة.', 'Each cell is one hour; colour strength is the national maximum.')}</div>",
-                    unsafe_allow_html=True)
-        hdr = "".join(f"<div class='hc'>{t:%H}</div>" if t.hour % 3 == 0 else "<div class='hc'></div>" for t in r_times)
-        days_row = "".join(
-            (f"<div class='dd'>{(bulletin.WEEKDAYS_AR[t.weekday()] if _ar1 else t.strftime('%a'))}</div>" if (t.hour == 0 or i == 0) else "<div></div>")
-            for i, t in enumerate(r_times))
-        rows = []
-        for c_, a_, e_, ic_, col_ in dashboard_ai.HAZ_COLS:
-            if c_ not in r_vals:
-                continue
-            vals = r_vals[c_]
-            peak = max(vals) if vals else 0
-            cells = "".join(
-                f"<div class='cl' title='{v:.0f}%' style='background:{col_};opacity:{0.08 + min(v, 100) / 100 * 0.92:.2f};animation-delay:{j * 0.012:.2f}s'></div>"
-                for j, v in enumerate(vals))
-            rows.append(f"<div class='rl'>{ic_} {a_ if _ar1 else e_}<span><bdi>{peak:.0f}%</bdi></span></div>{cells}")
-        n = len(r_times)
-        st.markdown(f"""<style>
-.rbn{{direction:ltr;display:grid;grid-template-columns:170px repeat({n},1fr);gap:2px;align-items:center;background:#fff;border:1px solid #e2e8f0;
- border-radius:18px;padding:14px;box-shadow:0 10px 26px rgba(15,23,42,.06);overflow-x:auto}}
-.rbn .rl{{direction:{_dir1};text-align:{_al1};font-size:13.5px;font-weight:800;color:#0f172a;display:flex;gap:6px;align-items:center;padding-inline-end:8px}}
-.rbn .rl span{{margin-inline-start:auto;font-size:11.5px;color:#64748b}}
-.rbn .cl{{height:24px;border-radius:4px;animation:clIn .5s ease both}}
-@keyframes clIn{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}}
-.rbn .hc{{font-size:10.5px;color:#64748b;text-align:center}}.rbn .dd{{font-size:11px;font-weight:800;color:#0284c7;white-space:nowrap}}
-</style><div class='rbn'><div></div>{days_row}<div></div>{hdr}{''.join(rows)}</div>""", unsafe_allow_html=True)
-
-    # ---------------- sector pulse ----------------
-    pulse = dashboard_ai.sector_pulse(df, _now1, lang, SECTOR_EN) if not df.empty else []
-    if pulse:
-        st.markdown(f"<div class='sec-title'>🏙️ {tr('نبض المناطق: الآن وخلال 24 ساعة', 'Regional pulse: now and next 24 hours')}</div>",
-                    unsafe_allow_html=True)
-        cards = []
-        for i, p_ in enumerate(pulse):
-            sp = p_["spark"]
-            lo_, hi_ = min(sp), max(sp)
-            pts = " ".join(f"{j / max(len(sp) - 1, 1) * 200:.1f},{46 - (v - lo_) / max(hi_ - lo_, 0.5) * 40:.1f}" for j, v in enumerate(sp))
-            area = f"0,50 {pts} 200,50"
-            lead = (f"<span class='pz' style='background:{p_['lead_col']}1f;color:{p_['lead_col']}'>{p_['lead_icon']} {_e1(p_['lead'])} <bdi>{p_['lead_val']:.0f}%</bdi></span>"
-                    if p_["lead"] else f"<span class='pz' style='background:#16a34a1f;color:#16a34a'>✅ {tr('هادئ', 'Calm')}</span>")
-            cards.append(
-                f"<div class='pc' style='animation-delay:{i * .06:.2f}s'><div class='pt'>{_e1(p_['sector'])}</div>"
-                f"<div class='pn'><bdi>{p_['now']:.0f}°</bdi><small>{tr('الإحساس', 'feels')} <bdi>{p_['feels']:.0f}°</bdi></small></div>"
-                f"<svg viewBox='0 0 200 50' preserveAspectRatio='none' class='sp'><defs><linearGradient id='sg{i}' x1='0' y1='0' x2='0' y2='1'>"
-                f"<stop offset='0' stop-color='#f97316' stop-opacity='.35'/><stop offset='1' stop-color='#f97316' stop-opacity='0'/></linearGradient></defs>"
-                f"<polygon points='{area}' fill='url(#sg{i})'/><polyline points='{pts}' fill='none' stroke='#f97316' stroke-width='2.2' class='ln'/></svg>"
-                f"<div class='pr'><span>↓ <bdi>{p_['min']:.0f}°</bdi></span><span>↑ <bdi>{p_['max']:.0f}°</bdi></span>"
-                f"<span>💨 <bdi>{p_['wind']:.0f}</bdi></span>" + (f"<span>💧 <bdi>{p_['hum']:.0f}%</bdi></span>" if p_["hum"] is not None else "")
-                + f"</div>{lead}</div>")
-        st.markdown(f"""<style>
-.pcg{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;direction:{_dir1};text-align:{_al1}}}
-.pc{{background:linear-gradient(160deg,#ffffff,#f8fafc);border:1px solid #e2e8f0;border-radius:20px;padding:14px;box-shadow:0 10px 24px rgba(15,23,42,.06);
- animation:dcIn .6s ease both;transition:transform .25s}}
-.pc:hover{{transform:translateY(-4px) scale(1.01)}}
-.pt{{font-weight:900;color:#0f172a;font-size:15px}}.pn{{font-size:34px;font-weight:900;color:#0f172a;line-height:1.2}}
-.pn small{{font-size:12.5px;color:#64748b;font-weight:700;margin-inline-start:8px}}
-.sp{{width:100%;height:50px;margin:4px 0}}.ln{{stroke-dasharray:400;stroke-dashoffset:400;animation:lnD 1.6s ease forwards}}
-@keyframes lnD{{to{{stroke-dashoffset:0}}}}
-.pr{{display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;color:#475569;font-weight:700;margin-bottom:8px}}
-.pz{{display:inline-block;font-size:12.5px;font-weight:800;border-radius:99px;padding:3px 10px}}
-@keyframes dcIn{{from{{opacity:0;transform:translateY(16px)}}to{{opacity:1;transform:none}}}}
-</style><div class='pcg'>{''.join(cards)}</div>""", unsafe_allow_html=True)
 
     # ---------------- sea ----------------
     if not _sea_df.empty:
@@ -2358,6 +2263,20 @@ if _PAGE == "control":
 </style><div class='scg'>{''.join(sea_cards)}</div>""" + (f"<div style='direction:{_dir1};text-align:{_al1};color:#475569;font-size:14px;margin-top:8px'>🧭 {wind_note}</div>" if wind_note else ""),
                     unsafe_allow_html=True)
         st.caption(tr("أعلى ارتفاع موج متوقع خلال 24 ساعة.", "Highest expected wave height in the next 24 hours."))
+
+    # ---------------- 3D data city ----------------
+    twin = dashboard_ai.twin_payload(df, _now1, station_label) if not df.empty else {"times": [], "stations": []}
+    if twin["stations"]:
+        st.markdown(f"<div class='sec-title'>🏙️ {tr('خريطة الإمارات التضاريسية ثلاثية الأبعاد', 'UAE 3D relief map')}</div>"
+                    f"<div class='sec-sub'>{tr('تضاريس الدولة الحقيقية من بيانات الارتفاع: جبال الحجر وجبل حفيت والكثبان والسهول والسواحل، وفوقها طبقات الطقس مع خطوط تساوي القيم. مرّر المؤشر على أي محطة، وانقر لتثبيتها.', 'The real terrain from elevation data, the Hajar, Jebel Hafeet, dunes, plains and coasts, with the weather layers draped on top. Hover any station; click to pin it.')}</div>",
+                    unsafe_allow_html=True)
+        places = [("أبوظبي" if _ar1 else "Abu Dhabi", 24.45, 54.38), ("دبي" if _ar1 else "Dubai", 25.20, 55.27),
+                  ("رأس الخيمة" if _ar1 else "Ras Al Khaimah", 25.79, 55.94), ("الفجيرة" if _ar1 else "Fujairah", 25.12, 56.33),
+                  ("العين" if _ar1 else "Al Ain", 24.21, 55.74), ("ليوا" if _ar1 else "Liwa", 23.13, 53.77),
+                  ("الرويس" if _ar1 else "Ruwais", 24.11, 52.73)]
+        st.markdown("<div class='topo-mark'></div>", unsafe_allow_html=True)
+        components.html(home_views.topo3d(twin, dashboard_ai.UAE_OUTLINE, lang), height=780)
+        st.caption(tr("حدود الدولة في المجسّم تقريبية لأغراض العرض فقط.", "The outline is approximate, for display only."))
 
     AI_CTX["home"] = (f"مؤشر الملاءمة {_score}/100. " + " ".join(f"{d_['title']}: {dashboard_ai.LEVELS[d_['level']][0]} — {d_['text']}" for d_ in _dec))
 

@@ -1301,3 +1301,111 @@ def topo3d(twin: Dict, outline: List, lang: str, height: int = 760) -> str:
         "__TX__": json.dumps(tx, ensure_ascii=False), "__DATA__": json.dumps(twin, ensure_ascii=False),
         "__OUT__": json.dumps(outline), "__AR__": "true" if ar else "false", "__PLACES__": json.dumps(places, ensure_ascii=False),
     })
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Home page: «أجواء المناطق الآن» region cards (replaced the older «نبض المناطق» cards, Dec 2026).
+# One colourful card per region: sky icon for this hour, temperature now and how it sits in its 24 h range, wind,
+# humidity, and the main hazard of the next 24 hours with its peak time. Two cards per row on a phone.
+
+_RG_BANDS = [  # (upper °C, day gradient, night gradient)
+    (15, ("#1d4ed8", "#60a5fa"), ("#172554", "#1e40af")),
+    (22, ("#0f766e", "#2dd4bf"), ("#042f2e", "#115e59")),
+    (30, ("#b45309", "#fbbf24"), ("#3b1d06", "#92400e")),
+    (38, ("#c2410c", "#fb923c"), ("#431407", "#9a3412")),
+    (99, ("#991b1b", "#f87171"), ("#450a0a", "#991b1b")),
+]
+_RG_DIRS_AR = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
+_RG_DIRS_EN = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+
+
+def _rg_sky(p: Dict) -> str:
+    h = p.get("haz_now") or {}
+    night = p.get("hour", 12) >= 18 or p.get("hour", 12) < 6
+    if h.get("Storm Probability", 0) >= 50:
+        return "⛈️"
+    if h.get("Drizzle Prob", 0) >= 50:
+        return "🌧️"
+    if h.get("Fog Probability", 0) >= 50:
+        return "🌫️"
+    if h.get("Shamal Index", 0) >= 50:
+        return "🌪️"
+    if h.get("AlKous Prob", 0) >= 50:
+        return "☁️" if night else "⛅"
+    return "🌙" if night else "☀️"
+
+
+def region_cards_html(pulse: List[Dict], lang: str) -> str:
+    from html import escape as _e
+    ar = lang == "ar"
+    d, al = ("rtl", "right") if ar else ("ltr", "left")
+    cards = []
+    for i, p in enumerate(pulse):
+        night = p.get("hour", 12) >= 18 or p.get("hour", 12) < 6
+        grad = next(b for b in _RG_BANDS if p["now"] <= b[0])[2 if night else 1]
+        lo, hi = p["min"], p["max"]
+        pos = 50.0 if hi - lo < 0.5 else max(0.0, min(100.0, (p["now"] - lo) / (hi - lo) * 100))
+        sp = p.get("spark") or []
+        spark = ""
+        if len(sp) > 1:
+            s_lo, s_hi = min(sp), max(sp)
+            pts = " ".join(f"{j / (len(sp) - 1) * 200:.1f},{40 - (v - s_lo) / max(s_hi - s_lo, 0.5) * 30:.1f}" for j, v in enumerate(sp))
+            spark = (f"<svg class='rgx-sp' viewBox='0 0 200 44' preserveAspectRatio='none'>"
+                     f"<polygon points='0,44 {pts} 200,44' fill='rgba(255,255,255,.13)'/>"
+                     f"<polyline points='{pts}' fill='none' stroke='rgba(255,255,255,.55)' stroke-width='2'/></svg>")
+        wind = f"{p['wind']:.0f} {'كم/س' if ar else 'km/h'}"
+        arrow, dir_txt = "", ""
+        if p.get("wind_dir") is not None:
+            idx = int((p["wind_dir"] + 22.5) // 45) % 8
+            dir_txt = _RG_DIRS_AR[idx] if ar else _RG_DIRS_EN[idx]
+            # the arrow points where the wind blows to (from wind_dir + 180°)
+            arrow = (f"<svg class='rgx-ar' viewBox='0 0 24 24' style='transform:rotate({(p['wind_dir'] + 180) % 360:.0f}deg)'>"
+                     f"<path d='M12 3l5 9h-3.5v9h-3V12H7z' fill='currentColor'/></svg>")
+        chips = (f"<span class='rgx-c' title='{_e(dir_txt)}'>{arrow}<bdi>{_e(wind)}</bdi></span>"
+                 + (f"<span class='rgx-c'>💧 <bdi>{p['hum']:.0f}%</bdi></span>" if p.get("hum") is not None else ""))
+        if p.get("lead"):
+            when = f" · {_e(p['lead_at'])}" if p.get("lead_at") else ""
+            lead = (f"<div class='rgx-hz'><i style='background:{p['lead_col']}'></i>{p['lead_icon']} {_e(p['lead'])} "
+                    f"<bdi>{p['lead_val']:.0f}%</bdi>{when}</div>")
+        else:
+            lead = f"<div class='rgx-hz calm'><i></i>✅ {'هادئ خلال 24 ساعة' if ar else 'Calm for 24 hours'}</div>"
+        cards.append(
+            f"<div class='rgx' style='--g1:{grad[0]};--g2:{grad[1]};animation-delay:{i * .05:.2f}s'>{spark}"
+            f"<div class='rgx-top'><div class='rgx-n'>{_e(p['sector'])}</div><div class='rgx-sky'>{_rg_sky(p)}</div></div>"
+            f"<div class='rgx-t'><bdi>{p['now']:.0f}°</bdi><small>{'الإحساس' if ar else 'feels'} <bdi>{p['feels']:.0f}°</bdi></small></div>"
+            f"<div class='rgx-rg'><span><bdi>{lo:.0f}°</bdi></span><div class='rgx-bar'><b style='inset-inline-start:{pos:.0f}%'></b></div>"
+            f"<span><bdi>{hi:.0f}°</bdi></span></div>"
+            f"<div class='rgx-cs'>{chips}</div>{lead}</div>")
+    css = f"""<style>
+.rgx-g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;direction:{d};text-align:{al};margin-bottom:10px}}
+@media(max-width:640px){{.rgx-g{{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}}}}
+.rgx{{position:relative;overflow:hidden;border-radius:22px;padding:13px 13px 12px;color:#fff;
+ background:linear-gradient(150deg,var(--g1),var(--g2));box-shadow:0 12px 26px color-mix(in srgb,var(--g1) 35%,transparent);
+ animation:rgxIn .6s cubic-bezier(.2,.8,.2,1) both;transition:transform .25s}}
+.rgx:hover{{transform:translateY(-4px)}}
+.rgx:before{{content:'';position:absolute;width:150px;height:150px;border-radius:50%;top:-70px;{'left' if ar else 'right'}:-50px;
+ background:radial-gradient(circle,rgba(255,255,255,.35),transparent 70%)}}
+.rgx *{{color:#fff !important;position:relative}}
+.rgx-sp{{position:absolute !important;left:0;right:0;bottom:0;width:100%;height:44%;pointer-events:none}}
+.rgx-top{{display:flex;justify-content:space-between;align-items:flex-start;gap:6px}}
+.rgx-n{{font-weight:800;font-size:14px;line-height:1.35;text-shadow:0 1px 2px rgba(0,0,0,.18)}}
+.rgx-sky{{font-size:30px;line-height:1;filter:drop-shadow(0 4px 8px rgba(0,0,0,.25));animation:rgxF 4s ease-in-out infinite}}
+.rgx-t{{font-size:40px;font-weight:900;line-height:1.1;margin:4px 0 2px;letter-spacing:-1px}}
+.rgx-t small{{font-size:12px;font-weight:700;opacity:.85;margin-inline-start:6px;letter-spacing:0}}
+.rgx-rg{{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;opacity:.95}}
+.rgx-bar{{flex:1;height:6px;border-radius:9px;background:linear-gradient(90deg,rgba(255,255,255,.35),rgba(255,255,255,.85))}}
+.rgx-bar b{{position:absolute;top:50%;width:12px;height:12px;margin-inline-start:-6px;transform:translateY(-50%);border-radius:50%;
+ background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.35),0 2px 6px rgba(0,0,0,.3)}}
+.rgx-cs{{display:flex;gap:6px;flex-wrap:wrap;margin:9px 0 8px}}
+.rgx-c{{display:inline-flex;align-items:center;gap:3px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.22);
+ border-radius:99px;padding:2px 8px;font-size:12px;font-weight:800;backdrop-filter:blur(6px)}}
+.rgx-ar{{width:13px;height:13px;display:inline-block}}
+.rgx-hz{{display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:rgba(15,23,42,.30);border-radius:12px;padding:5px 8px;
+ font-size:12px;font-weight:800;line-height:1.5;backdrop-filter:blur(6px)}}
+.rgx-hz i{{width:8px;height:8px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(255,255,255,.6);animation:rgxP 1.8s infinite}}
+.rgx-hz.calm i{{background:#22c55e}}
+@keyframes rgxIn{{from{{opacity:0;transform:translateY(16px) scale(.98)}}to{{opacity:1;transform:none}}}}
+@keyframes rgxF{{50%{{transform:translateY(-4px)}}}}
+@keyframes rgxP{{50%{{opacity:.45}}}}
+</style>"""
+    return css + f"<div class='rgx-g'>{''.join(cards)}</div>"

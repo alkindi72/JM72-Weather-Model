@@ -5,7 +5,7 @@
 <link>https://jm72-weather-model.onrender.com</link>
 <description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Fri, 25 Dec 2026 17:02:00 +0400</lastBuildDate>
+<lastBuildDate>Sat, 26 Dec 2026 16:01:57 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
 <item>
@@ -14,7 +14,7 @@
 <guid isPermaLink="false">71wm-2026-12-sea-oman-4-u0</guid>
 <pubDate>Fri, 25 Dec 2026 17:00:00 +0400</pubDate>
 <category>sea</category>
-<description>تحذير اضطراب البحر في بحر عُمان (4)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: عرض بحر عُمان&lt;br/&gt;يبدأ: السبت 26 ديسمبر 2026، الساعة 04:00&lt;br/&gt;ينتهي: السبت 26 ديسمبر 2026، الساعة 16:00&lt;br/&gt;الخصائص:&lt;br/&gt;• ارتفاع الموج: 4–5 قدم&lt;br/&gt;• فترة الموج: 5 ثوانٍ&lt;br/&gt;• الرياح: شرقية بسرعة 30–35 كم/س، تصل على شكل هبات إلى 42 كم/س&lt;br/&gt;الحالة: ساري</description>
+<description>تحذير اضطراب البحر في بحر عُمان (4)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: عرض بحر عُمان&lt;br/&gt;يبدأ: السبت 26 ديسمبر 2026، الساعة 04:00&lt;br/&gt;ينتهي: السبت 26 ديسمبر 2026، الساعة 16:00&lt;br/&gt;الخصائص:&lt;br/&gt;• ارتفاع الموج: 4–5 قدم&lt;br/&gt;• فترة الموج: 5 ثوانٍ&lt;br/&gt;• الرياح: شرقية بسرعة 30–35 كم/س، تصل على شكل هبات إلى 42 كم/س&lt;br/&gt;الحالة: انتهى</description>
 </item>
 <item>
 <title>تحديث: 🟡 تحذير اضطراب البحر في بحر عُمان (3)، المستوى أصفر: عرض بحر عُمان، بحر عُمان قرب سواحل الفجيرة</title>

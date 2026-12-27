@@ -4011,8 +4011,19 @@ if _PAGE == "dust":
         st.warning(tr(f"تعذر جلب بيانات الغبار الآن: {grid}", f"Dust data unavailable now: {grid}"))
     else:
         now_ts = pd.Timestamp(uae_now).floor("h")
-        grid = grid[grid["time"] >= now_ts - pd.Timedelta(hours=1)]
+        grid = grid[grid["time"] >= now_ts - pd.Timedelta(hours=1)].copy()
         names_col = "site" if lang == "ar" else "site_en"
+        # calibrated dust chance of each site's nearest forecast point: the value the dust warning is issued on.
+        # CAMS alone over-reads the UAE, so dustlib.gate holds it to «صافٍ» wherever that chance is not above the line.
+        _dline = warnings_ai.min_chance_for("dust")
+        grid["chance"] = np.nan
+        if not df_cal.empty and {"TS", "Station", "Shamal Index"} <= set(df_cal.columns):
+            _pv = df_cal.pivot_table(index="TS", columns="Station", values="Shamal Index", aggfunc="max")
+            _near = {s_: min(STATIONS, key=lambda n_: learner.km((STATIONS[n_]["lat"], STATIONS[n_]["lon"]), (v_[0], v_[1])))
+                     for s_, v_ in dustlib.SITES.items()}
+            grid["chance"] = [(_pv.at[t_, _near[s_]] if (s_ in _near and t_ in _pv.index and _near[s_] in _pv.columns) else np.nan)
+                              for t_, s_ in zip(grid["time"], grid["site"])]
+        grid = dustlib.gate(grid, _dline)
 
         # --- headline -------------------------------------------------------
         lv48, head = dustlib.headline(grid, now_ts, lang)
@@ -4030,10 +4041,12 @@ if _PAGE == "dust":
         five_peak = grid.loc[grid["dust"].idxmax()] if grid["dust"].notna().any() else None
         k1, k2, k3, k4 = st.columns(4)
         if cur_peak is not None:
-            k1.metric(tr("أعلى غبار الآن", "Highest dust now"), f"{cur_peak['dust']:.0f} µg/m³",
-                      f"{cur_peak[names_col]} · {dustlib.level_name(dustlib.level(cur_peak['dust']), lang)}", delta_color="off")
+            _ch = current["chance"].max() if current["chance"].notna().any() else None
+            k1.metric(tr("الغبار الآن", "Dust now"), dustlib.level_name(dustlib.level(cur_peak["dust"]), lang),
+                      (tr(f"أعلى احتمال غبار {_ch:.0f}%", f"highest dust chance {_ch:.0f}%") if _ch is not None
+                       else cur_peak[names_col]), delta_color="off")
         if five_peak is not None:
-            k2.metric(tr("ذروة الأيام الخمسة", "Five-day peak"), f"{five_peak['dust']:.0f} µg/m³",
+            k2.metric(tr("ذروة الأيام الخمسة", "Five-day peak"), dustlib.level_name(dustlib.level(five_peak["dust"]), lang),
                       dustlib.when_text(five_peak["time"], now_ts, lang), delta_color="off")
             k3.metric(tr("أدنى رؤية تقديرية", "Lowest estimated visibility"),
                       dustlib.visibility_text(dustlib.visibility_km(float(five_peak["dust"])), lang),
@@ -4041,7 +4054,7 @@ if _PAGE == "dust":
         worst = grid.groupby("region")["dust"].max().sort_values(ascending=False)
         if not worst.empty:
             k4.metric(tr("أكثر المناطق تأثراً", "Most affected region"), dustlib.region_label(worst.index[0], lang),
-                      f"{worst.iloc[0]:.0f} µg/m³", delta_color="off")
+                      dustlib.level_name(dustlib.level(float(worst.iloc[0])), lang), delta_color="off")
 
         # --- daily outlook matrix -------------------------------------------
         st.markdown(f"<div class='sec-mini'>{tr('توقعات الغبار اليومية حسب المنطقة', 'Daily dust outlook by region')}</div>", unsafe_allow_html=True)
@@ -4061,7 +4074,7 @@ if _PAGE == "dust":
                         continue
                     lv = dustlib.level(float(v))
                     cells += (f"<td style='background:{dustlib.level_color(lv)}1f;border-bottom:3px solid {dustlib.level_color(lv)}'>"
-                              f"<b style='color:{dustlib.level_color(lv)}'>{dustlib.level_name(lv, lang)}</b><br><small>{v:.0f}</small></td>")
+                              f"<b style='color:{dustlib.level_color(lv)}'>{dustlib.level_name(lv, lang)}</b></td>")
                 body += f"<tr><td class='bl-reg'>{dustlib.region_label(region, lang)}</td>{cells}</tr>"
             st.markdown(
                 f"<div class='table-wrap'><table class='bl-table dust-matrix' dir='{side}'><thead><tr><th>{tr('المنطقة', 'Region')}</th>{head_cells}</tr></thead>"
@@ -4089,10 +4102,11 @@ if _PAGE == "dust":
                 fig.add_trace(go.Scattermapbox(
                     lat=part["lat"], lon=part["lon"], mode="markers+text",
                     marker=dict(size=(part["dust"].fillna(0).clip(0, 1500) ** 0.5) + 14, color=dustlib.level_color(lv), opacity=0.85),
-                    text=part["dust"].map(lambda v: f"{v:.0f}" if pd.notna(v) else ""), textposition="top center",
+                    text=part["chance"].map(lambda v: f"{v:.0f}%" if pd.notna(v) else ""), textposition="top center",
                     name=dustlib.level_name(lv, lang),
-                    customdata=part[[names_col, "pm10", "gust"]].values,
-                    hovertemplate="<b>%{customdata[0]}</b><br>" + tr("غبار", "Dust") + " %{text} µg/m³<br>PM10 %{customdata[1]:.0f}<br>"
+                    customdata=part[[names_col, "pm10", "gust", "cams"]].values,
+                    hovertemplate="<b>%{customdata[0]}</b><br>" + tr("احتمال الغبار المعاير", "Calibrated dust chance") + " %{text}<br>"
+                                  + "CAMS %{customdata[3]:.0f} µg/m³<br>PM10 %{customdata[1]:.0f}<br>"
                                   + tr("هبات", "Gusts") + " %{customdata[2]:.0f} km/h<extra></extra>",
                 ))
             fig.update_layout(
@@ -4102,14 +4116,13 @@ if _PAGE == "dust":
             st.plotly_chart(fig, use_container_width=True)
 
         # --- time series by region ---------------------------------------------
-        st.markdown(f"<div class='sec-mini'>{tr('تطور الغبار خلال خمسة أيام', 'Dust over five days')}</div>", unsafe_allow_html=True)
-        series = dustlib.region_hourly(grid)
+        st.markdown(f"<div class='sec-mini'>{tr('احتمال الغبار خلال خمسة أيام', 'Dust chance over five days')}</div>", unsafe_allow_html=True)
+        series = grid.pivot_table(index="time", columns="region", values="chance", aggfunc="max") if grid["chance"].notna().any() else pd.DataFrame()
+        series = series[[k for k in bulletin.ORDER if k in series.columns]] if not series.empty else series
         if not series.empty:
             fig = go.Figure()
-            band_lo = 0
-            for upper, ar_name, en_name, color, _, _ in dustlib.LEVELS[:4]:
-                fig.add_hrect(y0=band_lo, y1=upper, fillcolor=color, opacity=0.06, line_width=0)
-                band_lo = upper
+            fig.add_hline(y=_dline, line_dash="dash", line_color="#dc2626",
+                          annotation_text=tr("خط التحذير", "Warning line"), annotation_position="top left")
             palette = {"coast": "#0ea5e9", "inland": "#a16207", "west": "#dc2626", "mountains": "#7c3aed", "east": "#059669", "islands": "#64748b"}
             for region in series.columns:
                 fig.add_trace(go.Scatter(x=series.index, y=series[region], mode="lines", name=dustlib.region_label(region, lang),
@@ -4118,7 +4131,7 @@ if _PAGE == "dust":
             fig.update_layout(
                 height=400, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#ffffff",
                 margin=dict(l=8, r=8, t=10, b=10), legend=dict(orientation="h", y=-0.18),
-                yaxis=dict(title="µg/m³", gridcolor="#e5e7eb", rangemode="tozero"),
+                yaxis=dict(title="%", gridcolor="#e5e7eb", range=[0, 100]),
                 xaxis=dict(gridcolor="#f1f5f9"), hovermode="x unified",
             )
             st.plotly_chart(fig, use_container_width=True)
@@ -4133,7 +4146,8 @@ if _PAGE == "dust":
                 tr("الموقع", "Site"): summary["site"] if lang == "ar" else summary["site"].map(en_of),
                 tr("المنطقة", "Region"): summary["region"].map(lambda r: dustlib.region_label(r, lang)),
                 tr("المستوى", "Level"): summary["level"].map(lambda v: dustlib.level_name(v, lang)),
-                tr("ذروة الغبار µg/m³", "Peak dust µg/m³"): summary["peak"].round(0).astype(int),
+                tr("أعلى احتمال غبار %", "Highest dust chance %"): summary["site"].map(grid.groupby("site")["chance"].max()).round(0),
+                tr("أعلى غبار CAMS µg/m³", "CAMS peak dust µg/m³"): summary["site"].map(grid.groupby("site")["cams"].max()).round(0),
                 tr("وقت الذروة", "Peak time"): summary["peak_time"].map(lambda t: dustlib.when_text(t, now_ts, lang)),
                 tr("الرؤية التقديرية", "Est. visibility"): summary["peak"].map(lambda c: dustlib.visibility_text(dustlib.visibility_km(c), lang)),
                 "PM10": summary["pm10"].round(0).astype(int),
@@ -4164,9 +4178,11 @@ if _PAGE == "dust":
             )
         st.caption(tr(
             "المصدر: نموذج كوبرنيكوس CAMS عبر Open-Meteo (تركيز الغبار السطحي وPM10 وPM2.5 والعمق البصري للهباء AOD)، والرياح من النموذج العددي. "
+            "المستوى يتبع احتمال الغبار المعاير الذي تصدر عليه التحذيرات، فيبقى «صافٍ» ما لم يتجاوز خط التحذير. "
             "الرؤية تقدير تقريبي من تركيز الغبار وفق علاقة D'Almeida (1986)، وقد تختلف عن الرصد الفعلي. "
             "يُعد الغبار «مثاراً محلياً» إذا تجاوزت الهبات 35 كم/س وقت الذروة.",
             "Source: Copernicus CAMS via Open-Meteo (surface dust, PM10, PM2.5, aerosol optical depth); winds from the forecast model. "
+            "The level follows the calibrated dust chance the warnings are issued on, so it stays Clear unless that passes the warning line. "
             "Visibility is a rough estimate from dust concentration (D'Almeida 1986) and may differ from observations. "
             "Dust counts as 'raised locally' when gusts exceed 35 km/h at the peak.",
         ))

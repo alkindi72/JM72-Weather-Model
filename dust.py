@@ -106,6 +106,25 @@ def mechanism(gust: float, lang: str) -> str:
     return "عالق منقول من مصادر بعيدة" if lang == "ar" else "suspended, transported"
 
 
+CLEAR_CAP = LEVELS[0][0] - 1     # 49 µg/m³: the top of «صافٍ»
+
+
+def gate(frame: pd.DataFrame, line: float) -> pd.DataFrame:
+    """Hold CAMS to the calibrated dust chance, the value the dust warning is issued on.
+
+    CAMS surface dust over-reads the UAE background (400-490 µg/m³ inland on 27 Dec 2026 under a clear sky, which
+    LEVELS calls heavy dust). frame needs "dust" (CAMS) and "chance" (calibrated dust chance %, NaN = unknown).
+    Returns a copy with the CAMS value kept in "cams" and "dust" capped at the top of «صافٍ» wherever the chance is
+    known and not above the issue line, so every level, map colour and visibility built on "dust" agrees with the
+    warnings. Where the chance is unknown the CAMS value stands."""
+    out = frame.copy()
+    out["cams"] = out["dust"]
+    if "chance" in out:
+        calm = out["chance"].notna() & (out["chance"] <= line)
+        out.loc[calm, "dust"] = out.loc[calm, "dust"].clip(upper=CLEAR_CAP)
+    return out
+
+
 # --------------------------------------------------------------------------
 # Aggregation
 # --------------------------------------------------------------------------

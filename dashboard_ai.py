@@ -67,19 +67,32 @@ def visibility_now(first: pd.DataFrame) -> Optional[float]:
         fog = first[(first["Fog Probability"] > fog_vis_line()) & first["Fog Vis"].notna()]
         vals += [float(v) / 1000 for v in fog["Fog Vis"]]
     if "CAMS Dust" in first:
-        vals += [v for v in (dustlib.visibility_km(float(c)) for c in first["CAMS Dust"].dropna()) if v is not None]
+        # CAMS concentrations over the UAE run high (02:00-12:00 on 27 Dec it gave 400-490 µg/m³ inland under a
+        # clear sky), so dust lowers the visibility only where the calibrated dust chance passes its issue line
+        dusty = first[first["Shamal Index"] > issue_line("dust")] if "Shamal Index" in first else first
+        vals += [v for v in (dustlib.visibility_km(float(c)) for c in dusty["CAMS Dust"].dropna()) if v is not None]
     return round(min(vals), 1) if vals else None
 
 
 def dust_now(df: pd.DataFrame, now: pd.Timestamp, label=None) -> Dict:
-    """Suspended dust this hour (CAMS surface dust, µg/m³): the highest point, its level and the advice."""
+    """Suspended dust this hour for the home tile. Pass the calibrated table (calibrated_view).
+
+    The level comes from CAMS surface dust (µg/m³, dust.LEVELS) only at points where the calibrated dust chance
+    ("Shamal Index" in the calibrated table, the value the dust warning is issued on) passes its issue line;
+    elsewhere the air counts as clear. CAMS alone over-reads the UAE background (400-490 µg/m³ inland on 27 Dec
+    under a clear sky, which its scale calls heavy dust), so it never raises the level by itself.
+    Returns max (µg/m³), at (station), level (0-4) and chance (highest calibrated dust chance, %)."""
     label = label or (lambda s: s)
     w = _window(df, now, 1)
     if w.empty or "CAMS Dust" not in w or w["CAMS Dust"].isna().all():
         return {}
-    top = w.loc[w["CAMS Dust"].idxmax()]
-    lv = dustlib.level(float(top["CAMS Dust"]))
-    return {"max": float(top["CAMS Dust"]), "at": label(top["Station"]), "level": lv}
+    chance = float(w["Shamal Index"].max()) if "Shamal Index" in w and w["Shamal Index"].notna().any() else 0.0
+    dusty = w[(w["Shamal Index"] > issue_line("dust")) & w["CAMS Dust"].notna()] if "Shamal Index" in w else w.iloc[0:0]
+    if dusty.empty:
+        return {"max": None, "at": None, "level": 0, "chance": chance}
+    top = dusty.loc[dusty["CAMS Dust"].idxmax()]
+    lv = max(1, dustlib.level(float(top["CAMS Dust"])))
+    return {"max": float(top["CAMS Dust"]), "at": label(top["Station"]), "level": lv, "chance": chance}
 
 
 HAZ_COLS = [

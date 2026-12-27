@@ -214,6 +214,13 @@ SKY_ACC_AR = ["صحواً", "صحواً إلى غائم جزئياً", "غائم
 SKY_LEVELS_EN = ["fair", "fair to partly cloudy", "partly cloudy", "partly cloudy to cloudy at times"]
 
 
+def _line(kind: str) -> float:
+    """The warning issue line (calibrated chance, %) of one hazard: the bulletin names a phenomenon on the same
+    calibrated chance the warnings are issued on, so the two never disagree. app.py passes calibrated rows."""
+    import warnings_ai                    # lazy: keeps this module importable on its own
+    return warnings_ai.min_chance_for(kind)
+
+
 def sky_level(storm: float, rain: float, kous: float) -> int:
     if storm >= 55 or rain >= 55:
         return 3
@@ -252,13 +259,13 @@ def region_line(a: Dict, lang: str) -> Tuple[str, List[str]]:
         phen.append("أمطار رعدية محتملة" if lang == "ar" else "thundery rain possible")
     elif max(a["storm"], a["rain"]) >= 35:
         phen.append("فرصة أمطار خفيفة" if lang == "ar" else "chance of light rain")
-    if a["fog"] >= 55:
+    if a["fog"] > _line("fog"):
         phen.append("ضباب" if lang == "ar" else "fog")
-    elif a["fog"] >= 30 or a["rh_max"] >= 90:
+    elif a["fog"] > _line("fog") / 2:
         phen.append("ضباب خفيف محتمل" if lang == "ar" else "possible mist")
-    if a["dust"] >= 50:
+    if a["dust"] > _line("dust"):
         phen.append("غبار مثار" if lang == "ar" else "blowing dust")
-    elif a["dust"] >= 30:
+    elif a["dust"] > _line("dust") / 2:
         phen.append("أجواء مغبرة" if lang == "ar" else "dusty at times")
     return sky, phen
 
@@ -314,11 +321,11 @@ def build_day(
     general = ("، ".join(general_parts) if ar else ", ".join(general_parts)) + "."
 
     # humidity / fog sentence
-    fog_regions = [k for k, v in assess.items() if v["fog"] >= 30 or v["rh_max"] >= 90]
+    fog_regions = [k for k, v in assess.items() if v["fog"] > _line("fog") / 2]
     humid = ""
     if fog_regions:
         where = places(fog_regions, lang)
-        dense = any(assess[k]["fog"] >= 60 for k in fog_regions)
+        dense = any(assess[k]["fog"] > 2 * _line("fog") for k in fog_regions)
         if ar:
             humid = (
                 f"ويكون الجو رطباً ليلاً وصباح اليوم التالي على {'بعض ' if where.startswith('المناطق') else ''}{where} "
@@ -365,7 +372,7 @@ def build_day(
     hi = max(lo + 5, round5(speeds.quantile(0.75)))
     gust = round5(max(float(w["Gust"].quantile(0.95)), speeds.quantile(0.95), hi + 5))
     force = wind_force(float(speeds.quantile(0.9)), lang)
-    dust_regions = [k for k, v in assess.items() if v["dust"] >= 50]
+    dust_regions = [k for k, v in assess.items() if v["dust"] > _line("dust")]
     if ar:
         wind = f"{direction} {force}، سرعتها {lo} – {hi} تصل إلى {gust} كم/س"
         if dust_regions:
@@ -409,12 +416,13 @@ def build_day(
 
     # ---- warnings ------------------------------------------------------
     warnings: List[str] = []
-    dense_fog = [k for k, v in assess.items() if v["fog"] >= 60]
-    if dense_fog:
-        where = places(dense_fog, lang)
+    fog_adv = [k for k, v in assess.items() if v["fog"] > _line("fog")]
+    if fog_adv:
+        where = places(fog_adv, lang)
+        thick = any(assess[k]["fog"] > 2 * _line("fog") for k in fog_adv)
         warnings.append(
-            f"يُحتمل تكوّن ضباب كثيف قد يحجب الرؤية الأفقية فجراً على {where}."
-            if ar else f"Dense fog may reduce horizontal visibility at dawn over {where}."
+            f"يُحتمل تكوّن ضباب{' كثيف' if thick else ''} قد يحجب الرؤية الأفقية فجراً على {where}."
+            if ar else f"{'Dense fog' if thick else 'Fog'} may reduce horizontal visibility at dawn over {where}."
         )
     storms = [k for k, v in assess.items() if v["storm"] >= 60]
     if storms:

@@ -2060,7 +2060,7 @@ if _PAGE == "control":
     _dec = dashboard_ai.decisions(df_cal, _now1, lang, station_label, _wave_max) if not df.empty else []
     _score, _score_col = dashboard_ai.overall_score(_dec)
     _nat = dashboard_ai.national_now(df, _now1, station_label) if not df.empty else {}
-    _dust = dashboard_ai.dust_now(df, _now1, station_label) if not df.empty else {}
+    _dust = dashboard_ai.dust_now(df_cal, _now1, station_label) if not df.empty else {}
 
     # ---------------- warnings + extended situation ----------------
     st.markdown(f"""<style>
@@ -2174,7 +2174,8 @@ if _PAGE == "control":
         if _dust:
             stats.append(("😷", tr("الغبار العالق الآن", "Suspended dust now"), dustlib.level_name(_dust["level"], lang),
                           tr(f"أعلى تركيز {_dust['max']:.0f} ميكروغرام/م³ في {_dust['at']}",
-                             f"highest {_dust['max']:.0f} µg/m³ at {_dust['at']}")))
+                             f"highest {_dust['max']:.0f} µg/m³ at {_dust['at']}") if _dust["level"] > 0
+                          else tr("على مستوى الدولة", "nationwide")))
         st.markdown(f"""<style>
 .np{{display:grid;grid-template-columns:repeat({len(stats)},1fr);gap:10px;direction:{_dir1};text-align:{_al1};margin:14px 0 4px}}
 @media(max-width:640px){{.np{{grid-template-columns:repeat(2,1fr);gap:8px}}.npc.aq{{grid-column:1/-1}}}}
@@ -3163,13 +3164,14 @@ if _PAGE == "bulletin":
     prev_tmax = None
     first_hour = timeline[0].hour
     for i, date in enumerate(dates[:5]):
-        day_rows = df[df["DateOnly"] == date] if not df.empty else pd.DataFrame()
+        # calibrated chances, the same the warnings are issued on (dashboard_ai.calibrated_view)
+        day_rows = df_cal[df_cal["DateOnly"] == date] if not df_cal.empty else pd.DataFrame()
         if day_rows.empty:
             continue
         nxt = dates[i + 1] if i + 1 < len(dates) else None
         night_rows = pd.concat([
             day_rows[day_rows["Hour"] >= 19],
-            df[(df["DateOnly"] == nxt) & (df["Hour"] <= 8)] if nxt else day_rows.iloc[0:0],
+            df_cal[(df_cal["DateOnly"] == nxt) & (df_cal["Hour"] <= 8)] if nxt else day_rows.iloc[0:0],
         ])
         day_dt = date_of[date]
         seas = {"gulf": sea_range(day_dt, ("gulf_coast", "gulf_offshore")),

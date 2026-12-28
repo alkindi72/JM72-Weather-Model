@@ -58,20 +58,50 @@ def fog_vis_line() -> float:
     return issue_line("fog")
 
 
-def visibility_now(first: pd.DataFrame) -> Optional[float]:
-    """Lowest expected visibility (km) over a region's stations this hour, from the forecast only: fog physics
-    ("Fog Vis", m) where the calibrated fog chance is above the fog warning's issue line (pass the calibrated
-    table), and CAMS surface dust (dust.visibility_km). None = over 10 km."""
+def visibility_at(fog_chance, fog_vis_m, dust_chance, dust_ugm3) -> Optional[float]:
+    """Expected visibility (km) at one place and hour, from the forecast only, on the same rule as the home page:
+    fog physics ("Fog Vis", m) counts only where the calibrated fog chance is above the fog warning's issue line, and
+    CAMS surface dust (dust.visibility_km) only where the calibrated dust chance is above the dust warning's line.
+    CAMS alone over-reads the UAE background, so it never lowers the visibility by itself. None = over 10 km."""
+    def ok(x) -> bool:
+        try:
+            return x is not None and not isinstance(x, bool) and math.isfinite(float(x))
+        except (TypeError, ValueError):
+            return False
     vals = []
-    if "Fog Vis" in first and "Fog Probability" in first:
-        fog = first[(first["Fog Probability"] > fog_vis_line()) & first["Fog Vis"].notna()]
-        vals += [float(v) / 1000 for v in fog["Fog Vis"]]
-    if "CAMS Dust" in first:
-        # CAMS concentrations over the UAE run high (02:00-12:00 on 27 Dec it gave 400-490 µg/m³ inland under a
-        # clear sky), so dust lowers the visibility only where the calibrated dust chance passes its issue line
-        dusty = first[first["Shamal Index"] > issue_line("dust")] if "Shamal Index" in first else first
-        vals += [v for v in (dustlib.visibility_km(float(c)) for c in dusty["CAMS Dust"].dropna()) if v is not None]
+    if ok(fog_chance) and ok(fog_vis_m) and float(fog_chance) > fog_vis_line():
+        vals.append(float(fog_vis_m) / 1000)
+    if ok(dust_chance) and ok(dust_ugm3) and float(dust_chance) > issue_line("dust"):
+        v = dustlib.visibility_km(float(dust_ugm3))
+        if v is not None:
+            vals.append(v)
+    vals = [v for v in vals if v < 10]
     return round(min(vals), 1) if vals else None
+
+
+def row_visibility(r) -> Optional[float]:
+    """visibility_at for one row of the raw forecast table (the published file is built from it): the calibrated
+    chance where one exists ("Fog Real", "Dust Real"), else the index, exactly as calibrated_view does."""
+    def pick(cal: str, raw: str):
+        v = r.get(cal)
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            v = r.get(raw)
+        return v
+    return visibility_at(pick("Fog Real", "Fog Probability"), r.get("Fog Vis"),
+                         pick("Dust Real", "Shamal Index"), r.get("CAMS Dust"))
+
+
+def visibility_now(first: pd.DataFrame) -> Optional[float]:
+    """Lowest expected visibility (km) over a region's stations this hour (pass the calibrated table), on the rule
+    of visibility_at. None = over 10 km."""
+    if first is None or first.empty:
+        return None
+    vals = []
+    for _, r in first.iterrows():
+        v = visibility_at(r.get("Fog Probability"), r.get("Fog Vis"), r.get("Shamal Index"), r.get("CAMS Dust"))
+        if v is not None:
+            vals.append(v)
+    return min(vals) if vals else None
 
 
 def dust_now(df: pd.DataFrame, now: pd.Timestamp, label=None) -> Dict:

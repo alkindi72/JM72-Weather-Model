@@ -1635,7 +1635,7 @@ alerts = [warnings_ai.to_text(w, lang) for w in warn_cards]
 # background from the table above, so it adds no Open-Meteo request and the page never waits for GitHub.
 try:
     forecast_feed.maybe_publish(df, base, cycle, STATIONS, warn_archive.default_store,
-                                names_ar=STATION_AR, visibility=dustlib.visibility_km)
+                                names_ar=STATION_AR, visibility=dashboard_ai.row_visibility)
 except Exception:
     if os.getenv("DEBUG_WARN"):
         raise

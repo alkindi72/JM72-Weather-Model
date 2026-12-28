@@ -13,8 +13,8 @@ its calibration, and see that the site is running: "published_at" moves every th
 issued forecast for later verification.
 
 What goes in: per forecast location, every three hours over five days, the values of the public forecast table
-(temperature, humidity, wind, rain, thunderstorm, fog, dust and Al-Kous chances, dust and the visibility it
-implies) and the calibrated chance where calibration is in use. Nothing from the AI lab or the admin pages is
+(temperature, humidity, wind, rain, thunderstorm, fog, dust and Al-Kous chances, dust, and the visibility the
+home page would show) and the calibrated chance where calibration is in use. Nothing from the AI lab or the admin pages is
 read, and no extra Open-Meteo request is made: the file is built from the table the page already computed.
 """
 
@@ -52,7 +52,9 @@ FIELDS: Dict[str, tuple] = {
     "dust_index": ("Shamal Index", 0, "wind-raised dust index, 0-100"),
     "kous_chance": ("AlKous Prob", 0, "chance of Al-Kous wind, % (site index)"),
     "dust_ugm3": ("CAMS Dust", 0, "surface dust concentration (CAMS), µg/m³"),
-    "visibility_km": (None, 1, "visibility estimated from dust, km; null = over 10 km"),
+    "visibility_km": (None, 1, "expected visibility, km, on the home page's rule: fog where the calibrated fog chance "
+                               "passes the fog warning's line, dust where the calibrated dust chance passes the dust "
+                               "warning's line; null = over 10 km"),
     "rain_cal": ("Rain Real", 0, "calibrated chance of rain within 6 h, %; null = no calibration in use"),
     "storm_cal": ("Storm Real", 0, "calibrated chance of thunderstorms within 6 h, %; null = no calibration in use"),
     "fog_cal": ("Fog Real", 0, "calibrated chance of fog within 6 h, %; null = no calibration in use"),
@@ -91,7 +93,10 @@ def slot_of(base: datetime) -> str:
 def build_doc(df, base: datetime, cycle: str, stations: Dict[str, Dict[str, Any]],
               names_ar: Optional[Dict[str, str]] = None, visibility: Optional[Callable] = None,
               now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
-    """Turn the page's forecast table (one row per location and hour, column "TS" = local time) into the file."""
+    """Turn the page's forecast table (one row per location and hour, column "TS" = local time) into the file.
+
+    `visibility` takes one row of the table and returns the expected visibility in km, or None for over 10 km
+    (dashboard_ai.row_visibility: the same rule as the home page, so raw CAMS dust never lowers it by itself)."""
     if df is None or df.empty or "TS" not in df.columns or "Station" not in df.columns:
         return None
     names_ar = names_ar or {}
@@ -120,9 +125,9 @@ def build_doc(df, base: datetime, cycle: str, stations: Dict[str, Dict[str, Any]
             for key, (col, nd, _) in FIELDS.items():
                 if col is not None and col in r.index:
                     series[key][i] = _num(r[col], nd)
-            if visibility is not None and series["dust_ugm3"][i] is not None:
+            if visibility is not None:
                 try:
-                    series["visibility_km"][i] = _num(visibility(float(series["dust_ugm3"][i])), 1)
+                    series["visibility_km"][i] = _num(visibility(r), 1)
                 except Exception:
                     pass
         # drop fields that are empty for this location (keeps the file small); readers treat a missing field as null

@@ -30,6 +30,7 @@ import assistant
 import learner
 import culture
 import dashboard_ai
+import night_cooling
 import terrain_ai
 import warnings_ai
 import ncm_synop
@@ -1257,6 +1258,15 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
 
     # the raw model answers stay in fetch_live's cache; only the finished table is kept here
     frame = pd.DataFrame(rows)
+    # clear, calm nights: the cooling before sunrise that the models miss (night_cooling.py, forecast only)
+    try:
+        _fps = {n_: (_TERRAIN_RUN or {}).get(n_) or terrain_ai.fingerprint(n_, c_["lat"], c_["lon"], c_.get("type", ""),
+                                                                        ELEVATION.get(n_))
+                for n_, c_ in STATIONS.items()}
+        frame = night_cooling.apply(frame, _fps, dict(zip(timeline_str, timeline)))
+    except Exception:
+        if os.getenv("DEBUG_WARN"):
+            raise
     frame.attrs["built_at"] = (utc_now() + timedelta(hours=4)).strftime("%H:%M")   # UAE time the numbers were computed
     return ok, (None if ok else live), frame
 

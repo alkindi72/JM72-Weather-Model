@@ -221,39 +221,76 @@ def _line(kind: str) -> float:
     return warnings_ai.min_chance_for(kind)
 
 
-def sky_level(storm: float, rain: float, kous: float) -> int:
+def sky_level(storm: float, rain: float, kous: float, cloud: float = 0.0) -> int:
+    """Sky wording level 0-3: the larger of what the rain/storm chances imply and the forecast cloud cover."""
     if storm >= 55 or rain >= 55:
+        lvl = 3
+    elif storm >= 35 or rain >= 35 or kous >= 50:
+        lvl = 2
+    elif storm >= 20 or rain >= 20 or kous >= 30:
+        lvl = 1
+    else:
+        lvl = 0
+    return max(lvl, cloud_level(cloud))
+
+
+def cloud_level(cloud: float) -> int:
+    """Daytime effective cloud cover (%) to the sky level (okta-like steps: fair <2/8, partly 2-5/8, cloudy beyond)."""
+    if cloud >= 65:
         return 3
-    if storm >= 35 or rain >= 35 or kous >= 50:
+    if cloud >= 40:
         return 2
-    if storm >= 20 or rain >= 20 or kous >= 30:
+    if cloud >= 20:
         return 1
     return 0
+
+
+def effective_cloud(rows: pd.DataFrame) -> Tuple[float, float, float]:
+    """(effective cover %, high cloud %, low+middle cover %) over 07-17 h. Low and middle layers combine as random overlap; high cloud
+    (mostly thin cirrus over the UAE in winter) counts at half weight. Frames without cloud columns give (0, 0, 0)."""
+    if rows.empty or "Cloud Low" not in rows:
+        return 0.0, 0.0, 0.0
+    day = rows[(rows["Hour"] >= 7) & (rows["Hour"] <= 17)] if "Hour" in rows else rows
+    if day.empty:
+        day = rows
+    lo = pd.to_numeric(day["Cloud Low"], errors="coerce").fillna(0).clip(0, 100) / 100
+    mi = pd.to_numeric(day.get("Cloud Mid", 0), errors="coerce").fillna(0).clip(0, 100) / 100
+    hi = pd.to_numeric(day.get("Cloud High", 0), errors="coerce").fillna(0).clip(0, 100) / 100
+    lm = 1 - (1 - lo) * (1 - mi)
+    eff = 1 - (1 - lm) * (1 - 0.5 * hi)
+    return float(eff.mean() * 100), float(hi.mean() * 100), float(lm.mean() * 100)
 
 
 def assess_region(rows: pd.DataFrame, night: pd.DataFrame) -> Dict:
     def peak(col):
         return float(rows[col].max()) if col in rows and not rows.empty else 0.0
 
-    temps_night = night["Temperature"] if not night.empty else rows["Temperature"]
+    cloud, high, low_mid = effective_cloud(rows)
     return {
+        "cloud": cloud,
+        "high": high,
+        "low_mid": low_mid,
         "storm": peak("Storm Probability"),
         "rain": peak("Drizzle Prob"),
         "kous": peak("AlKous Prob"),
         "fog": float(night["Fog Probability"].max()) if not night.empty else peak("Fog Probability"),
         "dust": peak("Shamal Index"),
         "tmax": peak("Temperature"),
-        "tmin": float(temps_night.min()),
+        # None when the night is not covered by the models (the last day): no minimum is better than a wrong one
+        "tmin": float(night["Temperature"].min()) if not night.empty else None,
         "rh_min": float(rows["Humidity"].min()),
         "rh_max": float(max(rows["Humidity"].max(), night["Humidity"].max() if not night.empty else 0)),
+        "rh_night": float(night["Humidity"].max()) if not night.empty else None,
         "gust": peak("Gust"),
     }
 
 
 def region_line(a: Dict, lang: str) -> Tuple[str, List[str]]:
     """Sky wording and phenomena list for one region."""
-    lvl = sky_level(a["storm"], a["rain"], a["kous"])
+    lvl = sky_level(a["storm"], a["rain"], a["kous"], a.get("cloud", 0.0))
     sky = SKY_LEVELS_AR[lvl] if lang == "ar" else SKY_LEVELS_EN[lvl]
+    if lvl in (1, 2) and a.get("high", 0) >= 45 and a.get("low_mid", 0) < 20:
+        sky += " بسحب عالية" if lang == "ar" else " with high cloud"
     phen: List[str] = []
     if a["storm"] >= 55:
         phen.append("أمطار رعدية محتملة" if lang == "ar" else "thundery rain possible")
@@ -275,39 +312,49 @@ def build_day(
     night_rows: pd.DataFrame,
     seas: Dict[str, Optional[Tuple[float, float]]],
     lang: str,
-    prev_tmax: Optional[float] = None,
+    prev=None,
+    night_complete: bool = True,
 ) -> Dict:
     """Return the bulletin for one day as structured parts.
 
     day_rows / night_rows need a ``Region`` column and an integer ``Hour`` column.
     seas: {"gulf": (min_m, max_m) or None, "oman": (...)}
+    prev: the ``summary`` of the previous day's build_day (or, as before, its national maximum as a number), so
+    the day is described by what changes, not by the same words again.
+    night_complete: False when the night runs past the end of the model data; the minimum is then left out.
     """
     ar = lang == "ar"
     present = [k for k, _, _ in REGIONS if k in set(day_rows["Region"])]
     assess = {}
     for key in present:
         r = day_rows[day_rows["Region"] == key]
-        n = night_rows[night_rows["Region"] == key] if not night_rows.empty else night_rows
+        n = night_rows[night_rows["Region"] == key] if (night_complete and not night_rows.empty) else night_rows.iloc[0:0]
         assess[key] = assess_region(r, n)
 
     # ---- general situation -------------------------------------------
-    levels = {k: sky_level(v["storm"], v["rain"], v["kous"]) for k, v in assess.items()}
-    base = min(levels.values()) if levels else 0
+    levels = {k: sky_level(v["storm"], v["rain"], v["kous"], v["cloud"]) for k, v in assess.items()}
+    # «بوجه عام» is what most regions get (ties: the fairer word); the rest are named, better or worse
+    counts: Dict[int, int] = {}
+    for lv in levels.values():
+        counts[lv] = counts.get(lv, 0) + 1
+    base = max(sorted(counts), key=lambda lv: counts[lv]) if counts else 0
     general_parts: List[str] = []
     sky_words = SKY_LEVELS_AR if ar else SKY_LEVELS_EN
+    high_only = [k for k, v in assess.items() if levels[k] >= 1 and v["high"] >= 45 and v["low_mid"] < 20]
     if ar:
-        general_parts.append(f"الطقس {sky_words[base]} بوجه عام")
+        general_parts.append(f"الطقس {sky_words[base]} بوجه عام" + (" مع ظهور سحب عالية" if base >= 1 and len(high_only) * 2 >= len(levels) else ""))
     else:
-        general_parts.append(f"Weather {sky_words[base]} in general")
-    worse: Dict[int, List[str]] = {}
+        general_parts.append(f"Weather {sky_words[base]} in general" + (" with high cloud" if base >= 1 and len(high_only) * 2 >= len(levels) else ""))
+    other: Dict[int, List[str]] = {}
     for k, lv in levels.items():
-        if lv > base:
-            worse.setdefault(lv, []).append(k)
-    for lv in sorted(worse, reverse=True):
-        where = places(worse[lv], lang)
-        general_parts.append(
-            f"ويكون {SKY_ACC_AR[lv]} على {where}" if ar else f"becoming {sky_words[lv]} over {where}"
-        )
+        if lv != base:
+            other.setdefault(lv, []).append(k)
+    for lv in sorted(other, reverse=True):
+        where = places(other[lv], lang)
+        if ar:
+            general_parts.append(f"ويكون {SKY_ACC_AR[lv]} على {where}")
+        else:
+            general_parts.append(f"{'becoming' if lv > base else 'but'} {sky_words[lv]} over {where}")
     rain_regions = [k for k, v in assess.items() if max(v["storm"], v["rain"]) >= 35]
     if rain_regions:
         thundery = any(assess[k]["storm"] >= 55 for k in rain_regions)
@@ -320,8 +367,10 @@ def build_day(
             general_parts.append(f"with a chance of {'thundery' if thundery else 'scattered'} rain over {where}")
     general = ("، ".join(general_parts) if ar else ", ".join(general_parts)) + "."
 
-    # humidity / fog sentence
+    # humidity / fog sentence: fog on the calibrated chance (the warnings' line); a humid night on the forecast
+    # relative humidity itself, so a damp night is described even when fog stays below the warning line
     fog_regions = [k for k, v in assess.items() if v["fog"] > _line("fog") / 2]
+    damp_regions = [k for k, v in assess.items() if v["rh_night"] is not None and v["rh_night"] >= 85 and k not in fog_regions]
     humid = ""
     if fog_regions:
         where = places(fog_regions, lang)
@@ -336,20 +385,10 @@ def build_day(
                 f"Humid by night and into the following morning over some {where}, with "
                 f"{'fog that may become dense at times' if dense else 'a chance of fog or mist'}."
             )
-
-    # temperature trend
-    tmax_nat = max((v["tmax"] for v in assess.values()), default=0.0)
-    trend = ""
-    if prev_tmax is not None:
-        diff = tmax_nat - prev_tmax
-        if diff <= -2:
-            trend = "وتنخفض درجات الحرارة انخفاضاً ملموساً." if ar else "Temperatures fall noticeably."
-        elif diff <= -1:
-            trend = "وتنخفض درجات الحرارة قليلاً." if ar else "Temperatures fall slightly."
-        elif diff >= 2:
-            trend = "وترتفع درجات الحرارة ارتفاعاً ملموساً." if ar else "Temperatures rise noticeably."
-        elif diff >= 1:
-            trend = "وترتفع درجات الحرارة قليلاً." if ar else "Temperatures rise slightly."
+    elif damp_regions:
+        where = places(damp_regions, lang)
+        humid = (f"ويكون الجو رطباً ليلاً وصباح اليوم التالي على {'بعض ' if where.startswith('المناطق') else ''}{where}."
+                 if ar else f"Humid by night and into the following morning over some {where}.")
 
     # ---- wind ----------------------------------------------------------
     w = day_rows
@@ -373,16 +412,41 @@ def build_day(
     gust = round5(max(float(w["Gust"].quantile(0.95)), speeds.quantile(0.95), hi + 5))
     force = wind_force(float(speeds.quantile(0.9)), lang)
     dust_regions = [k for k, v in assess.items() if v["dust"] > _line("dust")]
+    # sea breeze: the afternoon wind on the Gulf coast often turns onshore while the interior keeps the gradient wind
+    breeze = ""
+    shore = w[w["Region"].isin(["coast", "west", "islands"]) & (w["Hour"] >= 12) & (w["Hour"] <= 17)]
+    s_idx, s_steady = wind_direction(shore["Wind Dir"].tolist(), shore["Wind"].tolist())
+    if s_idx in (6, 7, 0) and s_steady > 0.5 and d_idx is not None and s_idx != d_idx:
+        breeze = (f"، وتتحول إلى {dirs[s_idx]} على المناطق الساحلية بعد الظهر" if ar
+                  else f", turning {dirs[s_idx]} on the coast in the afternoon")
     if ar:
-        wind = f"{direction} {force}، سرعتها {lo} – {hi} تصل إلى {gust} كم/س"
+        wind = f"{direction} {force}، سرعتها {lo} – {hi} تصل إلى {gust} كم/س{breeze}"
         if dust_regions:
             wind += f"، مثيرة للغبار والأتربة على {places(dust_regions, lang)}"
         wind += "."
     else:
-        wind = f"{direction.capitalize()}, {force}, {lo}–{hi} km/h reaching {gust} km/h"
+        wind = f"{direction.capitalize()}, {force}, {lo}–{hi} km/h reaching {gust} km/h{breeze}"
         if dust_regions:
             wind += f", raising dust over {places(dust_regions, lang)}"
         wind += "."
+
+    # ---- what changes from the previous day ------------------------------
+    flat = [k for k in assess if k != "mountains"] or list(assess)
+    tmins = [assess[k]["tmin"] for k in flat if assess[k]["tmin"] is not None]
+    rh_n = [assess[k]["rh_night"] for k in flat if assess[k]["rh_night"] is not None]
+    summary = {
+        "tmax": float(sum(assess[k]["tmax"] for k in flat) / len(flat)) if flat else None,
+        "tmin": float(sum(tmins) / len(tmins)) if tmins and night_complete else None,
+        "rh_night": float(max(rh_n)) if rh_n and night_complete else None,
+        "wind": float(speeds.quantile(0.9)),
+        "cloud": float(sum(assess[k]["cloud"] for k in flat) / len(flat)) if flat else 0.0,
+        "rain": bool(rain_regions),
+        "fog": bool(fog_regions),
+        "tmax_national": max((v["tmax"] for v in assess.values()), default=0.0),
+    }
+    if isinstance(prev, (int, float)):
+        prev = None                       # an old-style national maximum: not comparable with the regional mean
+    trend, changes = describe_change(summary, prev, lang)
 
     # ---- sea -----------------------------------------------------------
     sea_lines: List[Tuple[str, str]] = []
@@ -409,7 +473,7 @@ def build_day(
             "sky": sky,
             "phenomena": "، ".join(phen) if ar else ", ".join(phen),
             "tmax": round(a["tmax"]),
-            "tmin": round(a["tmin"]),
+            "tmin": round(a["tmin"]) if a["tmin"] is not None else None,
             "rh": (lambda lo, hi: f"{lo}%" if lo == hi else f"{lo} – {hi}%")(
                 int(round(a["rh_min"] / 5) * 5), int(round(a["rh_max"] / 5) * 5)),
         })
@@ -452,8 +516,85 @@ def build_day(
         "sea": sea_lines,
         "table": table,
         "warnings": warnings,
-        "tmax_national": tmax_nat,
+        "tmax_national": summary["tmax_national"],
+        "summary": summary,
+        "changes": changes,
+        "levels": levels,
     }
+
+
+def degrees_ar(n: int) -> str:
+    if n == 1:
+        return "درجة"
+    if n == 2:
+        return "درجتين"
+    if n <= 10:
+        return f"{n} درجات"
+    return f"{n} درجة"
+
+
+def describe_change(cur: Dict, prev: Optional[Dict], lang: str) -> Tuple[str, List[str]]:
+    """Sentence on how the day differs from the one before, and short labels of the same changes.
+
+    The weather over the UAE often stays the same for days; the bulletin then says so once in plain words
+    instead of repeating the whole description as if it were news."""
+    ar = lang == "ar"
+    if not prev:
+        return "", []
+    parts: List[str] = []
+    chips: List[str] = []
+
+    def diff(key):
+        a, b = cur.get(key), prev.get(key)
+        return None if a is None or b is None else a - b
+
+    dmax, dmin = diff("tmax"), diff("tmin")
+    if dmax is not None and abs(dmax) >= 1:
+        n = int(round(abs(dmax)))
+        if ar:
+            verb = "تنخفض" if dmax < 0 else "ترتفع"
+            parts.append(f"{verb} درجات الحرارة العظمى {'قليلاً' if n <= 1 else 'بنحو ' + degrees_ar(n)}")
+            chips.append(("أبرد" if dmax < 0 else "أدفأ") + f" نهاراً {n}°")
+        else:
+            parts.append(f"daytime maxima {'fall' if dmax < 0 else 'rise'} {'slightly' if n <= 1 else f'by about {n}°'}")
+            chips.append(f"{'cooler' if dmax < 0 else 'warmer'} by day {n}°")
+    if dmin is not None and abs(dmin) >= 1.5:
+        n = int(round(abs(dmin)))
+        if ar:
+            parts.append(f"وتكون الليلة {'أبرد' if dmin < 0 else 'أدفأ'} بنحو {degrees_ar(n)}")
+            chips.append(f"ليلة {'أبرد' if dmin < 0 else 'أدفأ'} {n}°")
+        else:
+            parts.append(f"the night {'colder' if dmin < 0 else 'milder'} by about {n}°")
+            chips.append(f"{'colder' if dmin < 0 else 'milder'} night {n}°")
+    drh = diff("rh_night")
+    if drh is not None and abs(drh) >= 10 and max(cur["rh_night"], prev["rh_night"]) >= 70:
+        chips.append(("أرطب ليلاً" if drh > 0 else "أقل رطوبة ليلاً") if ar else ("more humid night" if drh > 0 else "drier night"))
+    dw = diff("wind")
+    if dw is not None and abs(dw) >= 7 and max(cur["wind"], prev["wind"]) >= 15:
+        if ar:
+            parts.append(f"وتكون الرياح {'أنشط' if dw > 0 else 'أهدأ'} من اليوم السابق")
+            chips.append("رياح أنشط" if dw > 0 else "رياح أهدأ")
+        else:
+            parts.append(f"winds {'fresher' if dw > 0 else 'lighter'} than the day before")
+            chips.append("fresher wind" if dw > 0 else "lighter wind")
+    dc = diff("cloud")
+    if dc is not None and abs(dc) >= 15:
+        chips.append(("سحب أكثر" if dc > 0 else "سماء أصفى") if ar else ("more cloud" if dc > 0 else "clearer sky"))
+    if cur.get("rain") and not prev.get("rain"):
+        chips.append("فرصة أمطار" if ar else "chance of rain")
+    if cur.get("fog") and not prev.get("fog"):
+        chips.append("ضباب محتمل" if ar else "fog possible")
+    if not parts:
+        sentence = ("وتبقى درجات الحرارة قريبة من اليوم السابق." if ar else "Temperatures stay close to the day before.")
+    else:
+        if ar:
+            first = parts[0] if parts[0].startswith("و") else "و" + parts[0]
+            sentence = first + ("، " + "، ".join(parts[1:]) if parts[1:] else "") + "."
+        else:
+            sentence = (", ".join(parts) + ".").capitalize()
+    if not chips:
+        chips.append("مشابه لليوم السابق" if ar else "similar to the day before")
+    return sentence, chips
 
 
 def as_text(title: str, day: Dict, lang: str) -> str:
@@ -469,8 +610,8 @@ def as_text(title: str, day: Dict, lang: str) -> str:
         extra = f" — {row['phenomena']}" if row["phenomena"] else ""
         out.append(
             f"{row['region']}: {row['sky']}{extra}. "
-            + (f"العظمى {row['tmax']}° والصغرى {row['tmin']}°، الرطوبة {row['rh']}."
-               if ar else f"Max {row['tmax']}°, min {row['tmin']}°, humidity {row['rh']}.")
+            + (f"العظمى {row['tmax']}°{'' if row['tmin'] is None else ' والصغرى ' + str(row['tmin']) + '°'}، الرطوبة {row['rh']}."
+               if ar else f"Max {row['tmax']}°{'' if row['tmin'] is None else ', min ' + str(row['tmin']) + '°'}, humidity {row['rh']}.")
         )
     if day["warnings"]:
         out.append("")

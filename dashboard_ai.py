@@ -19,6 +19,8 @@ import dust as dustlib
 CAL_COLS = {"Storm Probability": "Storm Real", "Fog Probability": "Fog Real", "Drizzle Prob": "Rain Real",
             "Shamal Index": "Dust Real", "AlKous Prob": "Kous Real"}
 KIND_OF = {"Storm Probability": "storm", "Fog Probability": "fog", "Drizzle Prob": "rain", "Shamal Index": "dust"}
+LINE_KIND = {**KIND_OF, "AlKous Prob": "kous"}   # Al-Kous has no warning of its own: the general issue line
+WIND_WARN_KMH = 45.0                             # warnings_ai.HAZARDS["wind"] threshold (mean wind, km/h)
 
 
 def calibrated_view(df: pd.DataFrame) -> pd.DataFrame:
@@ -265,11 +267,17 @@ def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict
         hourly = part.groupby("TS")["Temperature"].mean()
         first = part[part["TS"] == part["TS"].min()]
         haz = {c: float(part[c].max()) for c, *_ in HAZ_COLS if c in part}
-        lead_c = max(haz, key=haz.get) if haz else None
+        # the badge names a hazard only when its calibrated chance passes that hazard's own warning issue line, so
+        # «لا تحذيرات خلال 24 ساعة» is true whenever no hazard is named; strong wind uses the wind warning's threshold
+        above = {c: v for c, v in haz.items() if v > issue_line(LINE_KIND.get(c, c))}
+        lead_c = max(above, key=above.get) if above else None
         lead = next((h for h in HAZ_COLS if h[0] == lead_c), None)
+        wind_pk = float(part["Wind"].max()) if "Wind" in part and part["Wind"].notna().any() else 0.0
+        wind_lead = lead is None and wind_pk >= WIND_WARN_KMH
         lead_at = None
-        if lead_c and haz[lead_c] >= 25:
-            peak_ts = pd.Timestamp(part.loc[part[lead_c].idxmax(), "TS"])
+        if lead_c or wind_lead:
+            col_ = lead_c or "Wind"
+            peak_ts = pd.Timestamp(part.loc[part[col_].idxmax(), "TS"])
             lead_at = ("الآن" if lang == "ar" else "now") if peak_ts <= now.floor("h") else _when(peak_ts, now, lang)
         haz_now = {c: float(first[c].max()) for c, *_ in HAZ_COLS if c in first}
         if "Wind Dir" in first and first["Wind Dir"].notna().any():
@@ -282,10 +290,12 @@ def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict
             "now": float(first["Temperature"].mean()), "feels": float(first["Apparent Temp"].mean()),
             "min": float(hourly.min()), "max": float(hourly.max()), "spark": [float(x) for x in hourly.values],
             "wind": float(first["Wind"].mean()), "hum": float(first["Humidity"].mean()) if "Humidity" in first else None,
-            "lead": (lead[1] if lang == "ar" else lead[2]) if lead and haz[lead_c] >= 25 else None,
-            "lead_icon": lead[3] if lead and haz[lead_c] >= 25 else "✅",
-            "lead_val": haz.get(lead_c, 0.0) if lead_c else 0.0,
-            "lead_col": lead[4] if lead else "#16a34a",
+            "lead": ((lead[1] if lang == "ar" else lead[2]) if lead
+                     else (("رياح نشطة" if lang == "ar" else "Strong wind") if wind_lead else None)),
+            "lead_icon": lead[3] if lead else ("💨" if wind_lead else "✅"),
+            "lead_val": haz[lead_c] if lead else (wind_pk if wind_lead else 0.0),
+            "lead_unit": "%" if lead else ("kmh" if wind_lead else "%"),
+            "lead_col": lead[4] if lead else ("#0369a1" if wind_lead else "#16a34a"),
             "lead_at": lead_at,
             "gust": float(first["Gust"].max()) if "Gust" in first else None,
             "wind_dir": wdir,
@@ -293,7 +303,7 @@ def sector_pulse(df: pd.DataFrame, now: pd.Timestamp, lang: str, sector_en: Dict
             "hour": int(pd.Timestamp(part["TS"].min()).hour),
             "vis": visibility_now(first),
         })
-    return sorted(out, key=lambda r: -r["lead_val"])
+    return sorted(out, key=lambda r: (r["lead"] is None, -r["lead_val"]))
 
 
 def twin_payload(df: pd.DataFrame, now: pd.Timestamp, label=None, hours: int = 24) -> Dict:

@@ -1374,10 +1374,12 @@ def region_cards_html(pulse: List[Dict], lang: str) -> str:
                  + f"<span class='rgx-c{' low' if v is not None and v < 1 else ''}' title='{_e(vis_t)}'>👁️ <bdi>{_e(vis_txt)}</bdi></span>")
         if p.get("lead"):
             when = f" · {_e(p['lead_at'])}" if p.get("lead_at") else ""
+            val = (f"{p['lead_val']:.0f} {'كم/س' if ar else 'km/h'}" if p.get("lead_unit") == "kmh"
+                   else f"{p['lead_val']:.0f}%")
             lead = (f"<div class='rgx-hz'><i style='background:{p['lead_col']}'></i>{p['lead_icon']} {_e(p['lead'])} "
-                    f"<bdi>{p['lead_val']:.0f}%</bdi>{when}</div>")
+                    f"<bdi>{_e(val)}</bdi>{when}</div>")
         else:
-            lead = f"<div class='rgx-hz calm'><i></i>✅ {'هادئ خلال 24 ساعة' if ar else 'Calm for 24 hours'}</div>"
+            lead = f"<div class='rgx-hz calm'><i></i>✅ {'لا تحذيرات خلال 24 ساعة' if ar else 'No warnings in the next 24 hours'}</div>"
         cards.append(
             f"<div class='rgx' style='--g1:{grad[0]};--g2:{grad[1]};animation-delay:{i * .05:.2f}s'>{spark}"
             f"<div class='rgx-top'><div class='rgx-n'>{_e(p['sector'])}</div><div class='rgx-sky'>{_rg_sky(p)}</div></div>"

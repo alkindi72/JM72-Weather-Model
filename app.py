@@ -21,6 +21,7 @@ import requests
 import streamlit as st
 
 import bulletin
+import bulletin_views
 import dust as dustlib
 import forecast_ai
 import stations_ai
@@ -3148,8 +3149,7 @@ def wind_words(direction: float, speed: float) -> str:
 
 if _PAGE == "bulletin":
     st.markdown(
-        f"<div class='sec-title'><span>📰</span>{tr('النشرة الجوية لخمسة أيام', 'Five-day weather bulletin')}</div>"
-        f"<div class='sec-sub'>{tr(f'صدرت {uae_now:%H:%M} بتوقيت الإمارات · مبنية على نماذج ECMWF وGFS وICON (دورة {cycle}) مع الرصد الفعلي.', f'Issued {uae_now:%H:%M} UAE time · built from ECMWF, GFS and ICON (cycle {cycle}) with live observations.')}</div>",
+        f"<div class='sec-title'><span>📰</span>{tr('النشرة الجوية لخمسة أيام', 'Five-day weather bulletin')}</div>",
         unsafe_allow_html=True,
     )
     marine_ok, marine = fetch_marine()
@@ -3172,6 +3172,7 @@ if _PAGE == "bulletin":
         date_of.setdefault(f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')}", dt)
 
     texts = []
+    built = []
     prev_tmax = None
     first_hour = timeline[0].hour
     for i, date in enumerate(dates[:5]):
@@ -3205,45 +3206,21 @@ if _PAGE == "bulletin":
         if i == 0 and first_hour > 9:
             when = tr(f"بقية اليوم من الساعة {first_hour:02d}:00", f"Rest of today from {first_hour:02d}:00")
         texts.append(bulletin.as_text(title, day, lang))
+        short = (tr("اليوم", "Today") if i == 0 else
+                 (bulletin.WEEKDAYS_AR[day_dt.weekday()] if lang == "ar" else day_dt.strftime("%A")))
+        built.append({"name": short, "num": day_dt.day, "title": title, "when": when, "day": day, "seas": seas})
 
-        sea_html = "".join(
-            f"<div class='bl-box'><div class='bl-label'>🌊 {tr('البحر في', 'Sea —')} {name}</div><p>{line}</p></div>"
-            for name, line in day["sea"]
-        )
-        rows_html = "".join(
-            f"<tr><td class='bl-reg'>{r['region']}</td><td data-l='{tr('حالة الطقس', 'Sky')}'>{r['sky']}</td>"
-            f"<td data-l='{tr('الظواهر', 'Phenomena')}'>{r['phenomena'] or '—'}</td>"
-            f"<td class='t-hi' data-l='{tr('العظمى', 'Max')}'>{r['tmax']}°</td><td class='t-lo' data-l='{tr('الصغرى', 'Min')}'>{'—' if r['tmin'] is None else str(r['tmin']) + '°'}</td>"
-            f"<td data-l='{tr('الرطوبة', 'Humidity')}'><span dir='ltr'>{r['rh']}</span></td></tr>"
-            for r in day["table"]
-        )
-        warn_html = ""
-        if day["warnings"]:
-            warn_html = (
-                f"<div class='bl-warn'><div class='bl-label'>⚠️ {tr('تنبيهات', 'Advisories')}</div><ul>"
-                + "".join(f"<li>{w}</li>" for w in day["warnings"]) + "</ul></div>"
-            )
-        card = f"""
-<div class='bl-day' dir='{side}'>
-  <div class='bl-head'><b>{title}</b>{f"<span class='bl-when'>{when}</span>" if when else ""}</div>
-  <div class='bl-box bl-general'><div class='bl-label'>🌤️ {tr('الحالة العامة', 'General situation')}</div>
-    <p>{' '.join(p for p in (day['general'], day['humidity'], day['trend']) if p)}</p></div>
-  <div class='bl-grid'>
-    <div class='bl-box'><div class='bl-label'>🧭 {tr('الرياح', 'Wind')}</div><p>{day['wind']}</p></div>
-    {sea_html}
-  </div>
-  <table class='bl-table'>
-    <thead><tr><th>{tr('المنطقة', 'Region')}</th><th>{tr('حالة الطقس', 'Sky')}</th><th>{tr('الظواهر', 'Phenomena')}</th>
-    <th>{tr('العظمى', 'Max')}</th><th>{tr('الصغرى', 'Min')}</th><th>{tr('الرطوبة', 'Humidity')}</th></tr></thead>
-    <tbody>{rows_html}</tbody>
-  </table>
-  {warn_html}
-</div>"""
-        if i == 0:
-            st.markdown(card, unsafe_allow_html=True)
-        else:
-            with st.expander(f"{title}{' · ' + when if when else ''}", expanded=(i == 1)):
-                st.markdown(card, unsafe_allow_html=True)
+    if built:
+        headline = bulletin.period_headline([(b_["name"], b_["day"]["summary"]) for b_ in built], lang)
+        issued = tr(f"صدرت {uae_now:%H:%M} بتوقيت الإمارات · دورة {cycle}", f"Issued {uae_now:%H:%M} UAE time · cycle {cycle}")
+        st.markdown(bulletin_views.CSS + bulletin_views.hero_html(
+            headline, issued, [{"name": b_["name"], "num": b_["num"], "summary": b_["day"]["summary"]} for b_ in built],
+            -1, lang, side), unsafe_allow_html=True)
+        day_tabs = st.tabs([f"{b_['name']} {b_['num']}" for b_ in built])
+        for tab_, b_ in zip(day_tabs, built):
+            with tab_:
+                head_ = b_["title"] + (f" · {b_['when']}" if b_["when"] and b_["when"] != b_["name"] else "")
+                st.markdown(bulletin_views.day_html(head_, b_["day"], b_["seas"], lang, side), unsafe_allow_html=True)
 
     AI_CTX["bulletin"] = "\n\n".join(texts[:2])
 

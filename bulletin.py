@@ -441,7 +441,12 @@ def build_day(
         "wind": float(speeds.quantile(0.9)),
         "cloud": float(sum(assess[k]["cloud"] for k in flat) / len(flat)) if flat else 0.0,
         "rain": bool(rain_regions),
+        "storm": any(assess[k]["storm"] >= 55 for k in rain_regions),
         "fog": bool(fog_regions),
+        "dust": bool(dust_regions),
+        "base": base,
+        "lo": min(tmins) if tmins and night_complete else None,
+        "hi": max((assess[k]["tmax"] for k in flat), default=None),
         "tmax_national": max((v["tmax"] for v in assess.values()), default=0.0),
     }
     if isinstance(prev, (int, float)):
@@ -595,6 +600,77 @@ def describe_change(cur: Dict, prev: Optional[Dict], lang: str) -> Tuple[str, Li
     if not chips:
         chips.append("مشابه لليوم السابق" if ar else "similar to the day before")
     return sentence, chips
+
+
+HEAD_SKY_AR = ["صحو ومستقر", "صحو إلى غائم جزئياً", "غائم جزئياً", "غائم أحياناً"]
+HEAD_SKY_EN = ["fair and settled", "fair to partly cloudy", "partly cloudy", "cloudy at times"]
+
+
+def day_state(summary: Dict) -> Tuple[str, int]:
+    """(kind, sky level) of one day for the five-day headline: the hazard that marks the day, else its sky."""
+    if summary.get("storm"):
+        return "storm", 3
+    if summary.get("rain"):
+        return "rain", 3
+    if summary.get("dust"):
+        return "dust", int(summary.get("base", 0))
+    if summary.get("fog"):
+        return "fog", int(summary.get("base", 0))
+    return "sky", int(summary.get("base", 0))
+
+
+def _state_words(kind: str, lvl: int, ar: bool) -> str:
+    if kind == "storm":
+        return "سحب رعدية وفرصة أمطار" if ar else "thundery cloud and a chance of rain"
+    if kind == "rain":
+        return "سحب وفرصة أمطار" if ar else "cloud and a chance of rain"
+    if kind == "dust":
+        return "رياح مثيرة للغبار" if ar else "winds raising dust"
+    if kind == "fog":
+        return "ضباب محتمل ليلاً وصباحاً" if ar else "fog possible at night and in the morning"
+    return HEAD_SKY_AR[lvl] if ar else HEAD_SKY_EN[lvl]
+
+
+def period_headline(days: Sequence[Tuple[str, Dict]], lang: str) -> str:
+    """One line for the whole bulletin, e.g. «صحو ومستقر حتى الخميس، ثم سحب وفرصة أمطار يوم الجمعة».
+
+    days: (weekday name, summary) in order; the first name may be «اليوم». Consecutive days in the same state are
+    one span, so a quiet spell reads once instead of five times."""
+    ar = lang == "ar"
+    spans: List[List] = []
+    for name, summ in days:
+        key = day_state(summ)
+        if spans and spans[-1][0] == key:
+            spans[-1][2] = name
+            spans[-1][3] += 1
+        else:
+            spans.append([key, name, name, 1])
+    if not spans:
+        return ""
+    if len(spans) == 1:
+        (kind, lvl), _, _, _ = spans[0]
+        words = _state_words(kind, lvl, ar)
+        line = f"{words} طوال أيام النشرة" if ar else f"{words.capitalize()} throughout the bulletin"
+    else:
+        parts = []
+        for i, ((kind, lvl), first, last, n) in enumerate(spans[:3]):
+            words = _state_words(kind, lvl, ar)
+            today = first in ("اليوم", "Today")
+            if n > 1:
+                when = (f"حتى {last}" if today else f"من {first} إلى {last}") if ar else \
+                       (f"until {last}" if today else f"from {first} to {last}")
+            else:
+                when = ("اليوم" if today else f"يوم {first}") if ar else ("today" if today else f"on {first}")
+            parts.append(f"{'' if i == 0 else ('ثم ' if ar else 'then ')}{words} {when}")
+        line = ("، ".join(parts)) if ar else ", ".join(parts)
+        line = line[0].upper() + line[1:] if not ar else line
+    # a clear trend in the daytime maxima over the period
+    his = [s.get("tmax") for _, s in days if s.get("tmax") is not None]
+    if len(his) >= 3 and abs(his[-1] - his[1 if len(his) > 3 else 0]) >= 3:
+        down = his[-1] < his[1 if len(his) > 3 else 0]
+        line += ("، مع انخفاض درجات الحرارة نحو نهاية الفترة" if down else "، مع ارتفاع درجات الحرارة نحو نهاية الفترة") if ar \
+            else (", turning cooler towards the end" if down else ", turning warmer towards the end")
+    return line
 
 
 def as_text(title: str, day: Dict, lang: str) -> str:

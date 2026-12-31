@@ -5,8 +5,16 @@
 <link>https://jm72-weather-model.onrender.com</link>
 <description>التحذيرات الجوية المنشورة على موقع 71WM: النوع والمستوى والمناطق ووقت البداية والنهاية والخصائص المقيسة.</description>
 <language>ar</language>
-<lastBuildDate>Tue, 29 Dec 2026 16:02:06 +0400</lastBuildDate>
+<lastBuildDate>Fri, 01 Jan 2027 02:00:46 +0400</lastBuildDate>
 <ttl>15</ttl>
 <atom:link href="https://raw.githubusercontent.com/alkindi72/JM72-Weather-Model/warnings-archive/feed/warnings.xml" rel="self" type="application/rss+xml"/>
+<item>
+<title>🟡 تحذير أمطار (1)، المستوى أصفر: الجبال الشرقية</title>
+<link>https://jm72-weather-model.onrender.com/?p=control</link>
+<guid isPermaLink="false">71wm-2027-01-rain-1-u0</guid>
+<pubDate>Fri, 01 Jan 2027 01:00:00 +0400</pubDate>
+<category>rain</category>
+<description>تحذير أمطار (1)&lt;br/&gt;المستوى: أصفر&lt;br/&gt;المناطق: الجبال الشرقية&lt;br/&gt;يبدأ: الجمعة 1 يناير 2027، الساعة 07:00&lt;br/&gt;ينتهي: السبت 2 يناير 2027، الساعة 02:00&lt;br/&gt;الخصائص:&lt;br/&gt;• الشدة: متوسطة (حتى 4.7 مم/ساعة)&lt;br/&gt;• الرياح: غربية بسرعة 20–50 كم/س، تصل على شكل هبات إلى 70 كم/س&lt;br/&gt;• الاحتمال الفعلي المعاير بسجل الرصد لحدوثها خلال 6 ساعات: نحو 84٪&lt;br/&gt;الحالة: ساري</description>
+</item>
 </channel>
 </rss>

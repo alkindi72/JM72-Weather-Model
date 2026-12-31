@@ -2411,19 +2411,27 @@ def animated_map(frame: pd.DataFrame, col: str, colorscale: str, zrange, unit: s
             lat=part["Latitude"], lon=part["Longitude"], mode="markers+text",
             marker=dict(size=(part[col].clip(lo, hi) - lo) / max(hi - lo, 1) * 22 + 12, color=part[col],
                         colorscale=colorscale, cmin=lo, cmax=hi, opacity=0.88,
-                        colorbar=dict(title=unit.strip() or "%", thickness=12, len=0.6)),
+                        # horizontal bar above the map: never covers the map or the screen edge on phones
+                        colorbar=dict(title=dict(text=unit.strip() or "%", side="right"), orientation="h",
+                                      x=0.5, xanchor="center", y=1.0, yanchor="bottom", ypad=6,
+                                      thickness=10, len=0.92, tickfont=dict(size=12))),
             text=part[col].map(lambda v: f"{v:.0f}"), textposition="top center",
             textfont=dict(size=11, color="#0f172a"),
             customdata=part[["Station"]].values, hovertemplate="<b>%{customdata[0]}</b><br>%{text}" + unit + "<extra></extra>",
         )
 
     fig = go.Figure(data=[trace(steps[0])], frames=[go.Frame(data=[trace(t)], name=str(i)) for i, t in enumerate(steps)])
+    # Controls live under the map (slider, then play/pause), so nothing sits on top of the map on a phone.
+    height, top, bottom = 720, 48, 140
+    plot_px = height - top - bottom
     fig.update_layout(
         mapbox_style="carto-positron", mapbox_center=dict(lat=24.4, lon=54.6), mapbox_zoom=6.0,
-        height=600, margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
+        height=height, margin=dict(l=0, r=0, t=top, b=bottom), showlegend=False,
         updatemenus=[dict(
-            type="buttons", direction="left", x=0.01, y=0.06, xanchor="left", bgcolor="#102a43",
-            font=dict(color="#ffffff"),
+            type="buttons", direction="left", showactive=False,
+            x=0.5, xanchor="center", y=-96 / plot_px, yanchor="top", pad=dict(t=0, b=0, l=0, r=0),
+            bgcolor="#ffffff", bordercolor="#102a43", borderwidth=1.5,
+            font=dict(color="#102a43", size=14),
             buttons=[
                 dict(label=tr("▶ تشغيل", "▶ Play"), method="animate",
                      args=[None, dict(frame=dict(duration=650, redraw=True), fromcurrent=True, transition=dict(duration=0))]),
@@ -2432,8 +2440,9 @@ def animated_map(frame: pd.DataFrame, col: str, colorscale: str, zrange, unit: s
             ],
         )],
         sliders=[dict(
-            active=0, x=0.2, len=0.78, y=0.07, pad=dict(t=0, b=0), bgcolor="#e2e8f0",
-            currentvalue=dict(prefix="", font=dict(size=15, color="#102a43")),
+            active=0, x=0.03, len=0.94, xanchor="left", y=0, yanchor="top", pad=dict(t=6, b=0, l=0, r=0),
+            bgcolor="#e2e8f0", bordercolor="#94a3b8", tickcolor="#64748b", font=dict(size=12, color="#334155"),
+            currentvalue=dict(prefix="", xanchor="center", offset=6, font=dict(size=15, color="#102a43")),
             steps=[dict(label=fc_time_label(pd.Timestamp(t)), method="animate",
                         args=[[str(i)], dict(mode="immediate", frame=dict(duration=0, redraw=True))])
                    for i, t in enumerate(steps)],

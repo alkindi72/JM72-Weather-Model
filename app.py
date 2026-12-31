@@ -21,6 +21,7 @@ import requests
 import streamlit as st
 
 import bulletin
+import bulletin_views
 import dust as dustlib
 import forecast_ai
 import stations_ai
@@ -30,6 +31,7 @@ import assistant
 import learner
 import culture
 import dashboard_ai
+import night_cooling
 import terrain_ai
 import warnings_ai
 import ncm_synop
@@ -677,7 +679,7 @@ def fetch_live(stations: Dict[str, Dict], cycle: str) -> Tuple[bool, Any]:
     models = ("ecmwf_ifs", "gfs_seamless", "icon_seamless")
     extra_vars = ("lifted_index,convective_inhibition,boundary_layer_height,total_column_integrated_water_vapour,"
                   "windspeed_925hPa,winddirection_925hPa,windspeed_850hPa,winddirection_850hPa,windspeed_700hPa,"
-                  "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,soil_moisture_0_to_1cm,"
+                  "winddirection_700hPa,relative_humidity_925hPa,cloudcover_mid,cloudcover_high,soil_moisture_0_to_1cm,"
                   "temperature_925hPa,temperature_700hPa")   # with temperature_850hPa: the stability over the Hajar
     hourly_vars = "temperature_2m,apparent_temperature,relative_humidity_2m,cape,winddirection_10m,windspeed_10m,windgusts_10m,relative_humidity_850hPa,relative_humidity_700hPa,relative_humidity_500hPa,temperature_850hPa,temperature_500hPa,cloudcover_low,precipitation_probability,visibility,dew_point_2m,precipitation"
     try:
@@ -820,6 +822,8 @@ def compute_probs(hourly, api_times, name, coords, dt, fp=None, cams_name=None):
     cape = moisture = lapse = 0.0
     t500 = -10.0
     precip = 0.0
+    cl_low = cl_mid = cl_high = 0.0
+    stale = False
     cams_ = None
     real: Dict[str, Any] = {}
     why = {}
@@ -832,6 +836,10 @@ def compute_probs(hourly, api_times, name, coords, dt, fp=None, cams_name=None):
                 return default
             return safe_num(arr[i], default) if default is not None else (None if arr[i] is None else float(arr[i]))
 
+        # an hour past the end of this model's run (forecast_days=5 stops at day 5 23:00 while the timeline runs
+        # 120 h from now): the nearest-hour lookup would repeat the last value, so the hour is marked
+        stale = (dt - api_times[i]).total_seconds() > 5400
+        cl_low, cl_mid, cl_high = g("cloudcover_low", 0.0), g("cloudcover_mid", 0.0), g("cloudcover_high", 0.0)
         temp = g("temperature_2m", 35.0)
         app = g("apparent_temperature", temp)
         rh = g("relative_humidity_2m", 50.0)
@@ -864,6 +872,7 @@ def compute_probs(hourly, api_times, name, coords, dt, fp=None, cams_name=None):
         "temp": temp, "app": app, "rh": rh, "wind": wind, "gust": gust, "wind_dir": wind_dir,
         "cape": cape, "moisture": moisture, "lapse": lapse, "why": why, "t500": t500,
         "precip": precip, "cams": cams_, "real": real,
+        "cloud_low": cl_low, "cloud_mid": cl_mid, "cloud_high": cl_high, "stale": stale,
     }
 
 # ---------------------------------------------------------------------------
@@ -1237,6 +1246,10 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
                     "CAPE": round(avg("cape")), "Moisture": round(avg("moisture")), "Lapse": round(avg("lapse"), 1),
                     "T500": round(avg("t500"), 1),
                     "Rain mm": round(avg("precip"), 1),
+                    # cloud cover (%, mean of the models) for the bulletin's sky wording; Beyond Models = past the
+                    # end of every model's run (values repeated from the last hour, not a forecast)
+                    "Cloud Low": round(avg("cloud_low")), "Cloud Mid": round(avg("cloud_mid")),
+                    "Cloud High": round(avg("cloud_high")), "Beyond Models": all(p_.get("stale") for p_ in probs),
                     **{f"{k_.title()} Real": (round(float(np.mean(v_))) if (v_ := [p_["real"][k_] for p_ in probs if p_.get("real", {}).get(k_) is not None]) else None)
                        for k_ in ("storm", "fog", "kous", "dust", "rain")},
                     "CAMS Dust": (round(probs[0]["cams"]) if probs[0].get("cams") is not None else None),
@@ -1246,6 +1259,15 @@ def build_frame(cycle: str, base: datetime) -> Tuple[bool, Any, pd.DataFrame]:
 
     # the raw model answers stay in fetch_live's cache; only the finished table is kept here
     frame = pd.DataFrame(rows)
+    # clear, calm nights: the cooling before sunrise that the models miss (night_cooling.py, forecast only)
+    try:
+        _fps = {n_: (_TERRAIN_RUN or {}).get(n_) or terrain_ai.fingerprint(n_, c_["lat"], c_["lon"], c_.get("type", ""),
+                                                                        ELEVATION.get(n_))
+                for n_, c_ in STATIONS.items()}
+        frame = night_cooling.apply(frame, _fps, dict(zip(timeline_str, timeline)))
+    except Exception:
+        if os.getenv("DEBUG_WARN"):
+            raise
     frame.attrs["built_at"] = (utc_now() + timedelta(hours=4)).strftime("%H:%M")   # UAE time the numbers were computed
     return ok, (None if ok else live), frame
 
@@ -3136,8 +3158,7 @@ def wind_words(direction: float, speed: float) -> str:
 
 if _PAGE == "bulletin":
     st.markdown(
-        f"<div class='sec-title'><span>📰</span>{tr('النشرة الجوية لخمسة أيام', 'Five-day weather bulletin')}</div>"
-        f"<div class='sec-sub'>{tr(f'صدرت {uae_now:%H:%M} بتوقيت الإمارات · مبنية على نماذج ECMWF وGFS وICON (دورة {cycle}) مع الرصد الفعلي.', f'Issued {uae_now:%H:%M} UAE time · built from ECMWF, GFS and ICON (cycle {cycle}) with live observations.')}</div>",
+        f"<div class='sec-title'><span>📰</span>{tr('النشرة الجوية لخمسة أيام', 'Five-day weather bulletin')}</div>",
         unsafe_allow_html=True,
     )
     marine_ok, marine = fetch_marine()
@@ -3160,6 +3181,7 @@ if _PAGE == "bulletin":
         date_of.setdefault(f"{DAYS_EN[dt.strftime('%A')]} {dt.strftime('%d')}", dt)
 
     texts = []
+    built = []
     prev_tmax = None
     first_hour = timeline[0].hour
     for i, date in enumerate(dates[:5]):
@@ -3172,57 +3194,42 @@ if _PAGE == "bulletin":
             day_rows[day_rows["Hour"] >= 19],
             df_cal[(df_cal["DateOnly"] == nxt) & (df_cal["Hour"] <= 8)] if nxt else day_rows.iloc[0:0],
         ])
+        # hours past the end of the model runs repeat the last value (they are not a forecast): drop them, and
+        # leave the minimum out when the night's coldest hours (03-06) are not covered
+        if "Beyond Models" in night_rows:
+            night_rows = night_rows[~night_rows["Beyond Models"].fillna(False).astype(bool)]
+        if "Beyond Models" in day_rows:
+            day_rows = day_rows[~day_rows["Beyond Models"].fillna(False).astype(bool)]
+        if day_rows.empty:
+            continue
+        night_complete = bool(nxt) and not night_rows.empty and night_rows["Hour"].between(3, 6).any()
         day_dt = date_of[date]
         seas = {"gulf": sea_range(day_dt, ("gulf_coast", "gulf_offshore")),
                 "oman": sea_range(day_dt, ("oman_coast", "oman_offshore"))}
-        day = bulletin.build_day(day_rows, night_rows, seas, lang, prev_tmax)
+        day = bulletin.build_day(day_rows, night_rows, seas, lang, prev_tmax, night_complete=night_complete)
         # a partial first day (issued after the morning) has no comparable maximum
-        prev_tmax = day["tmax_national"] if (i > 0 or first_hour <= 9) else None
+        prev_tmax = day["summary"] if (i > 0 or first_hour <= 9) else None
 
         title = bulletin.date_title(day_dt, lang)
         when = tr("اليوم", "Today") if i == 0 else (tr("غداً", "Tomorrow") if i == 1 else "")
         if i == 0 and first_hour > 9:
             when = tr(f"بقية اليوم من الساعة {first_hour:02d}:00", f"Rest of today from {first_hour:02d}:00")
         texts.append(bulletin.as_text(title, day, lang))
+        short = (tr("اليوم", "Today") if i == 0 else
+                 (bulletin.WEEKDAYS_AR[day_dt.weekday()] if lang == "ar" else day_dt.strftime("%A")))
+        built.append({"name": short, "num": day_dt.day, "title": title, "when": when, "day": day, "seas": seas})
 
-        sea_html = "".join(
-            f"<div class='bl-box'><div class='bl-label'>🌊 {tr('البحر في', 'Sea —')} {name}</div><p>{line}</p></div>"
-            for name, line in day["sea"]
-        )
-        rows_html = "".join(
-            f"<tr><td class='bl-reg'>{r['region']}</td><td data-l='{tr('حالة الطقس', 'Sky')}'>{r['sky']}</td>"
-            f"<td data-l='{tr('الظواهر', 'Phenomena')}'>{r['phenomena'] or '—'}</td>"
-            f"<td class='t-hi' data-l='{tr('العظمى', 'Max')}'>{r['tmax']}°</td><td class='t-lo' data-l='{tr('الصغرى', 'Min')}'>{r['tmin']}°</td>"
-            f"<td data-l='{tr('الرطوبة', 'Humidity')}'><span dir='ltr'>{r['rh']}</span></td></tr>"
-            for r in day["table"]
-        )
-        warn_html = ""
-        if day["warnings"]:
-            warn_html = (
-                f"<div class='bl-warn'><div class='bl-label'>⚠️ {tr('تنبيهات', 'Advisories')}</div><ul>"
-                + "".join(f"<li>{w}</li>" for w in day["warnings"]) + "</ul></div>"
-            )
-        card = f"""
-<div class='bl-day' dir='{side}'>
-  <div class='bl-head'><b>{title}</b>{f"<span class='bl-when'>{when}</span>" if when else ""}</div>
-  <div class='bl-box bl-general'><div class='bl-label'>🌤️ {tr('الحالة العامة', 'General situation')}</div>
-    <p>{' '.join(p for p in (day['general'], day['humidity'], day['trend']) if p)}</p></div>
-  <div class='bl-grid'>
-    <div class='bl-box'><div class='bl-label'>🧭 {tr('الرياح', 'Wind')}</div><p>{day['wind']}</p></div>
-    {sea_html}
-  </div>
-  <table class='bl-table'>
-    <thead><tr><th>{tr('المنطقة', 'Region')}</th><th>{tr('حالة الطقس', 'Sky')}</th><th>{tr('الظواهر', 'Phenomena')}</th>
-    <th>{tr('العظمى', 'Max')}</th><th>{tr('الصغرى', 'Min')}</th><th>{tr('الرطوبة', 'Humidity')}</th></tr></thead>
-    <tbody>{rows_html}</tbody>
-  </table>
-  {warn_html}
-</div>"""
-        if i == 0:
-            st.markdown(card, unsafe_allow_html=True)
-        else:
-            with st.expander(f"{title}{' · ' + when if when else ''}", expanded=(i == 1)):
-                st.markdown(card, unsafe_allow_html=True)
+    if built:
+        headline = bulletin.period_headline([(b_["name"], b_["day"]["summary"]) for b_ in built], lang)
+        issued = tr(f"صدرت {uae_now:%H:%M} بتوقيت الإمارات · دورة {cycle}", f"Issued {uae_now:%H:%M} UAE time · cycle {cycle}")
+        st.markdown(bulletin_views.CSS + bulletin_views.hero_html(
+            headline, issued, [{"name": b_["name"], "num": b_["num"], "summary": b_["day"]["summary"]} for b_ in built],
+            -1, lang, side), unsafe_allow_html=True)
+        day_tabs = st.tabs([f"{b_['name']} {b_['num']}" for b_ in built])
+        for tab_, b_ in zip(day_tabs, built):
+            with tab_:
+                head_ = b_["title"] + (f" · {b_['when']}" if b_["when"] and b_["when"] != b_["name"] else "")
+                st.markdown(bulletin_views.day_html(head_, b_["day"], b_["seas"], lang, side), unsafe_allow_html=True)
 
     AI_CTX["bulletin"] = "\n\n".join(texts[:2])
 

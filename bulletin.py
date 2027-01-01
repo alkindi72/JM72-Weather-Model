@@ -172,17 +172,28 @@ def sea_class(h: float) -> int:
     return len(SEA_SCALE) - 1
 
 
+# the same scale in whole feet, as the bulletin shows the heights (≤1 / 2–4 / 5–8 / 9–13 / 14+ ft)
+SEA_FEET = [(1, 0), (4, 1), (8, 2), (13, 3)]
+
+
+def wave_feet(lo_m: float, hi_m: float) -> Tuple[int, int]:
+    """(lowest, highest) wave height in whole feet, exactly as wave_range writes them."""
+    lo = max(1, round(lo_m * 3.28084))
+    return lo, max(lo + 1, round(hi_m * 3.28084))
+
+
+def sea_class_ft(ft: int) -> int:
+    for limit, cls in SEA_FEET:
+        if ft <= limit:
+            return cls
+    return 4
+
+
 def sea_state(lo: float, hi: float, lang: str) -> str:
-    a, b = sea_class(lo), sea_class(hi)
+    """Sea state from the highest wave of the day, in the feet the bulletin shows: one word that matches the
+    number next to it (7 ft is «متوسط الموج», never «خفيف»)."""
     idx = 1 if lang == "ar" else 2
-    if a == b:
-        return SEA_SCALE[a][idx]
-    first, second = SEA_SCALE[a][idx], SEA_SCALE[b][idx]
-    if lang == "ar":
-        # "خفيف إلى متوسط الموج" rather than "خفيف الموج إلى متوسط الموج"
-        first = first.replace(" الموج", "")
-        return f"{first} إلى {second}"
-    return f"{first} to {second}"
+    return SEA_SCALE[sea_class_ft(wave_feet(lo, hi)[1])][idx]
 
 
 def feet_ar(n: int) -> str:
@@ -196,8 +207,7 @@ def feet_ar(n: int) -> str:
 
 
 def wave_range(lo_m: float, hi_m: float, lang: str) -> str:
-    lo = max(1, round(lo_m * 3.28084))
-    hi = max(lo + 1, round(hi_m * 3.28084))
+    lo, hi = wave_feet(lo_m, hi_m)
     if lang == "ar":
         if lo >= 3 and hi <= 10:
             return f"من {lo} إلى {hi} أقدام"
@@ -507,7 +517,7 @@ def build_day(
         )
     for key, ar_name, en_name in (("gulf", "الخليج العربي", "Arabian Gulf"), ("oman", "بحر عُمان", "Sea of Oman")):
         rng = seas.get(key)
-        if rng and rng[1] >= 2.5:
+        if rng and sea_class_ft(wave_feet(*rng)[1]) >= 3:     # rough, the same word the sea line uses
             warnings.append(
                 f"يكون البحر مضطرباً في {ar_name}، ويصل ارتفاع الموج إلى {feet_ar(round(rng[1] * 3.28084))}."
                 if ar else f"Rough sea in the {en_name}, waves up to {round(rng[1] * 3.28084)} ft."
@@ -573,7 +583,10 @@ def describe_change(cur: Dict, prev: Optional[Dict], lang: str) -> Tuple[str, Li
             chips.append(f"{'colder' if dmin < 0 else 'milder'} night {n}°")
     drh = diff("rh_night")
     if drh is not None and abs(drh) >= 10 and max(cur["rh_night"], prev["rh_night"]) >= 70:
-        chips.append(("أرطب ليلاً" if drh > 0 else "أقل رطوبة ليلاً") if ar else ("more humid night" if drh > 0 else "drier night"))
+        if drh > 0 and cur["rh_night"] >= 80:
+            chips.append("رطب ليلاً" if ar else "humid night")
+        elif drh < 0:
+            chips.append("رطوبة أقل ليلاً" if ar else "drier night")
     dw = diff("wind")
     if dw is not None and abs(dw) >= 7 and max(cur["wind"], prev["wind"]) >= 15:
         if ar:

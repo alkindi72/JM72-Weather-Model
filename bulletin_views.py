@@ -83,6 +83,7 @@ CSS = """
 .bn-day .bn-tile .sk { font-size: 13px !important; color: #cbd5e1 !important; line-height: 1.45; }
 .bn-day .bn-tile .ph { font-size: 12.5px !important; font-weight: 700; color: #102a43 !important; background: #7dd3fc; border-radius: 6px; padding: 1px 6px; align-self: flex-start; }
 .bn-day .bn-tile .rh { font-size: 12.5px !important; color: #9fb3c8 !important; }
+.bn-day .bn-tile .rh span { white-space: nowrap; }
 .bn-day .bn-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 10px; }
 .bn-day .bn-card { background: #102a43; border-radius: 16px; padding: 12px; }
 .bn-day .bn-card b { font-size: 14.5px !important; color: #d4af37 !important; }

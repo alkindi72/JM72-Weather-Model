@@ -365,6 +365,7 @@ def kous(fp: Dict, v: Dict, hour: int) -> Tuple[float, float, List[str]]:
 # Version of the fog index; calibrate.py writes it into calibration.json and calibrate.usable() only applies a fog
 # calibration trained on the same version. 3 (Dec 2026): fog from physics (fog_physics.py): sea moisture, cooling
 # to saturation, wind, Fog Stability Index and the local terrain, replacing the empirical index of version 2.
+# 4: no sea-moisture step, surface inversion (T925 - T2) added, after the four-year verification.
 FOG_INDEX_VERSION = fog_physics.VERSION
 
 
@@ -376,22 +377,11 @@ def fog_hours(hour: int) -> bool:
 def fog_detail(fp: Dict, v: Dict, hour: int, month: int, cap: bool = True) -> Dict:
     """fog_physics.fog_point for one hour: index, expected visibility, adjusted dew-point depression and reasons.
 
-    v may carry "when" (the forecast time, for the season of the sea temperature) and "sst" (sea temperature,
-    °C, {"gulf": .., "oman": ..} or one value); without them the time is built from hour/month and the sea
-    temperature comes from the climatology."""
+    v may carry "when" (the forecast time); without it the time is built from hour/month."""
     when = v.get("when") or datetime(2026, month, 15, hour)
-    sst = v.get("sst")
-    if isinstance(sst, dict):
-        sst = sst.get(fog_physics.sea_of(fp))
-    fv = {"t2": v["t2"], "td2": v.get("td2"), "rh2": v.get("rh2"), "ws10": v["ws10"], "wd10": v.get("wd10"),
+    fv = {"t2": v["t2"], "td2": v.get("td2"), "rh2": v.get("rh2"), "ws10": v["ws10"], "t925": v.get("t925"),
           "t850": v.get("t850"), "ws850": v.get("ws850"), "ws925": v.get("ws925"), "vis": v.get("vis")}
-    return fog_physics.fog_point(fp, fv, when, sst=sst, onshore_deg=_onshore_from(fp, fog_physics.sea_of(fp)), cap=cap)
-
-
-def _onshore_from(fp: Dict, sea: str) -> float:
-    """Bearing the sea breeze of that sea blows toward at the point (from its nearest coast inland)."""
-    _, near = _dist_polyline(fp["lon"], fp["lat"], OMAN_COAST if sea == "oman" else GULF_COAST)
-    return _bearing(near[0], near[1], fp["lon"], fp["lat"])
+    return fog_physics.fog_point(fp, fv, when, cap=cap)
 
 
 def fog(fp: Dict, v: Dict, hour: int, month: int, cap: bool = True) -> Tuple[float, List[str]]:
@@ -481,8 +471,7 @@ REASONS = {
     "advected_moisture": ("رطوبة أدخلها نسيم البحر عصراً", "moisture carried inland by the afternoon sea breeze"),
     "model_visibility": ("النماذج تتوقع تدنياً في الرؤية", "models expect low visibility"),
     "saturated": ("الحرارة تقترب من نقطة الندى", "temperature close to the dew point"),
-    "sea_moisture": ("رطوبة بحرية من الخليج العربي يحملها نسيم البحر وتيار الليل الخفيف",
-                     "sea moisture from the Arabian Gulf carried in by the sea breeze and the light night flow"),
+    "inversion": ("انقلاب حراري ليلي يحبس الهواء البارد الرطب قرب الأرض", "a night inversion trapping cool moist air near the ground"),
     "hajar_drainage": ("رياح ليلية هابطة من جبال الحجر تخلط الهواء", "night drainage wind off the Hajar mixing the air"),
     "wind_mixing": ("رياح سطحية تخلط الطبقة القريبة من الأرض", "surface wind mixing the layer near the ground"),
     "jet_mixing": ("رياح علوية تمنع تكوّن الضباب", "low-level jet mixing the air"),
@@ -548,12 +537,8 @@ def dust_combined(local: float, conc: Optional[float], wind: Optional[float] = N
     return float(min(100.0, comb)), a >= 15.0 and a > local
 
 
-def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: Optional[float] = None,
-                   sst: Optional[Dict[str, float]] = None) -> Dict:
-    """g(key, default) reads one hourly model value. Returns storm/rain/fog/kous/dust (0-100) and the physical reasons.
-
-    sst: sea temperature (°C) of the Arabian Gulf and the Sea of Oman, {"gulf": .., "oman": ..}, for the fog physics
-    (climatology when None)."""
+def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: Optional[float] = None) -> Dict:
+    """g(key, default) reads one hourly model value. Returns storm/rain/fog/kous/dust (0-100) and the physical reasons."""
     temp = g("temperature_2m", 35.0)
     rh = g("relative_humidity_2m", 50.0)
     wind_dir = g("winddirection_10m", 0.0)
@@ -572,7 +557,7 @@ def forecast_point(g, fp: Dict, dt, lat: float, lon: float, cal=None, dust_ext: 
         "cloud_low": g("cloudcover_low", 0.0), "cloud_mid": g("cloudcover_mid", 0.0),
         "vis": g("visibility"), "soil": g("soil_moisture_0_to_1cm"), "precip_prob": precip_prob,
         "t925": g("temperature_925hPa"), "t850": g("temperature_850hPa"), "t700": g("temperature_700hPa"),
-        "when": dt, "sst": sst,
+        "when": dt,
     }
     if v["cin"] is None:
         v["cin"] = 0.0
